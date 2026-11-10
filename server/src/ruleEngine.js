@@ -39,7 +39,15 @@ export async function runRules(page, rules) {
     const { id, wcagCriterion, level, severity } = rule;
     try {
       const found = await rule.run(page);
-      issues.push(...found.map((issue) => ({ ...issue, ruleId: id, wcagCriterion, level, severity })));
+      issues.push(
+        ...found.map((issue) => ({
+          ...issue,
+          ruleId: id,
+          wcagCriterion,
+          level,
+          severity: issue.severity ?? severity,
+        })),
+      );
     } catch (err) {
       // one broken rule shouldn't fail the whole scan
       ruleErrors.push({ ruleId: id, message: err.message });
