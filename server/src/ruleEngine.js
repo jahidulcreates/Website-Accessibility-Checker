@@ -43,8 +43,8 @@ export async function runRules(page, rules) {
         ...found.map((issue) => ({
           ...issue,
           ruleId: id,
-          wcagCriterion,
-          level,
+          wcagCriterion: issue.wcagCriterion ?? wcagCriterion,
+          level: issue.level ?? level,
           severity: issue.severity ?? severity,
         })),
       );
