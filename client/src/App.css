@@ -1,0 +1,340 @@
+/* all text colors below have at least 4.5:1 contrast with their background */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #1b1f24;
+  background-color: #f5f6f8;
+}
+
+.container {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+h1 {
+  margin-bottom: 4px;
+}
+
+h2 {
+  margin-top: 0;
+}
+
+/* visible focus outline on everything you can tab to */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+h2:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+/* ---------- scan form ---------- */
+
+.scan-form {
+  margin: 24px 0;
+}
+
+.scan-form label {
+  display: block;
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+
+.scan-row {
+  display: flex;
+  gap: 8px;
+}
+
+.scan-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  font-size: 16px;
+  border: 2px solid #4b5563;
+  border-radius: 4px;
+}
+
+.scan-row input::placeholder {
+  color: #5f6670;
+}
+
+button {
+  font-size: 16px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.scan-row button {
+  padding: 10px 24px;
+  color: #ffffff;
+  background-color: #1d4ed8;
+  border: none;
+  border-radius: 4px;
+}
+
+.scan-row button:hover {
+  background-color: #1e40af;
+}
+
+.scan-row button:disabled {
+  background-color: #4b5563;
+  cursor: not-allowed;
+}
+
+.field-error {
+  color: #9b1c1c;
+  font-weight: bold;
+}
+
+/* ---------- loading and error messages ---------- */
+
+.message {
+  padding: 12px;
+  border: 2px solid #1d4ed8;
+  border-radius: 4px;
+  background-color: #eff4ff;
+}
+
+.message.error {
+  color: #9b1c1c;
+  border-color: #9b1c1c;
+  background-color: #fdecec;
+}
+
+/* ---------- report ---------- */
+
+.card {
+  background-color: #ffffff;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.page-info {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+}
+
+.page-info dt {
+  font-weight: bold;
+}
+
+.page-info dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.score-box {
+  display: flex;
+  align-items: baseline;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.score-number {
+  font-size: 48px;
+  font-weight: bold;
+}
+
+.grade {
+  font-size: 24px;
+  font-weight: bold;
+}
+
+.severity-counts {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* severity labels always show the word, the color is only extra */
+.severity {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 4px;
+  font-weight: bold;
+  text-transform: capitalize;
+}
+
+.severity-critical {
+  color: #8a1111;
+  background-color: #fde4e4;
+}
+
+.severity-serious {
+  color: #7c2d12;
+  background-color: #ffedd5;
+}
+
+.severity-moderate {
+  color: #713f12;
+  background-color: #fef3c7;
+}
+
+.severity-minor {
+  color: #1e3a8a;
+  background-color: #dbeafe;
+}
+
+/* ---------- rules ---------- */
+
+.rule-list,
+.issue-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.rule {
+  border-top: 1px solid #d0d5dd;
+}
+
+.rule h3 {
+  margin: 0;
+}
+
+.rule-button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 12px 4px;
+  text-align: left;
+  color: #1b1f24;
+  background: none;
+  border: none;
+}
+
+.rule-button:hover {
+  background-color: #f5f6f8;
+}
+
+.rule-name {
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.rule-info {
+  font-size: 14px;
+  font-weight: normal;
+  color: #4b5563;
+}
+
+.arrow {
+  margin-left: auto;
+  font-size: 22px;
+}
+
+.status {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-weight: bold;
+}
+
+.status-failed {
+  color: #8a1111;
+  background-color: #fde4e4;
+}
+
+.status-review {
+  color: #713f12;
+  background-color: #fef3c7;
+}
+
+.status-passed {
+  color: #14532d;
+  background-color: #dcfce7;
+}
+
+.status-error {
+  color: #1b1f24;
+  background-color: #e5e7eb;
+}
+
+.rule-body {
+  padding: 0 4px 16px;
+}
+
+/* ---------- issues ---------- */
+
+.issue {
+  border: 1px solid #d0d5dd;
+  border-radius: 4px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.issue p {
+  margin: 4px 0;
+}
+
+.issue-message {
+  font-weight: bold;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tag {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background-color: #eef0f3;
+}
+
+.tag.review {
+  color: #4c1d95;
+  background-color: #ede9fe;
+  border: 1px solid #4c1d95;
+  font-weight: bold;
+}
+
+.colors {
+  margin: 8px 0;
+}
+
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border: 1px solid #1b1f24;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: bold;
+  color: #4b5563;
+}
+
+.selector {
+  word-break: break-all;
+}
+
+/* wrap long html instead of scrolling sideways */
+.snippet {
+  margin: 4px 0 0;
+  padding: 10px;
+  color: #f3f4f6;
+  background-color: #1f2937;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

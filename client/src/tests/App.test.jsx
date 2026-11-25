@@ -1,0 +1,81 @@
+import { render, screen, fireEvent } from '@testing-library/react';
+import App from '../App';
+import mockReport from './mockReport';
+
+// makes fetch return the given status and json body
+function mockFetch(ok, body) {
+  globalThis.fetch = vi.fn(() =>
+    Promise.resolve({
+      ok: ok,
+      json: () => Promise.resolve(body),
+    }),
+  );
+}
+
+// types a url and clicks the Scan button
+function scan(url) {
+  fireEvent.change(screen.getByLabelText('Website URL'), { target: { value: url } });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
+}
+
+test('invalid URL shows a validation message and does not call fetch', () => {
+  globalThis.fetch = vi.fn();
+  render(<App />);
+
+  scan('example.com');
+
+  expect(screen.getByText('Please enter a URL that starts with http:// or https://')).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('successful scan shows the score, grade and rule names', async () => {
+  mockFetch(true, mockReport);
+  render(<App />);
+
+  scan('https://example.com');
+
+  expect(await screen.findByText('72')).toBeInTheDocument();
+  expect(screen.getByText('Grade: C')).toBeInTheDocument();
+  expect(screen.getByText('2 issues in total, 1 need a manual check.')).toBeInTheDocument();
+  expect(screen.getByText('Color contrast')).toBeInTheDocument();
+  expect(screen.getByText('Page language')).toBeInTheDocument();
+});
+
+test('failed rules are expanded and passed rules are collapsed', async () => {
+  mockFetch(true, mockReport);
+  render(<App />);
+
+  scan('https://example.com');
+
+  const failedRule = await screen.findByRole('button', { name: /Color contrast/ });
+  const passedRule = screen.getByRole('button', { name: /Page language/ });
+  expect(failedRule).toHaveAttribute('aria-expanded', 'true');
+  expect(passedRule).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('issue that needs review shows "Check manually"', async () => {
+  mockFetch(true, mockReport);
+  render(<App />);
+
+  scan('https://example.com');
+
+  expect(await screen.findByText('Check manually')).toBeInTheDocument();
+});
+
+test('shows the error message from the backend', async () => {
+  mockFetch(false, { error: 'Failed to load page: net::ERR_NAME_NOT_RESOLVED' });
+  render(<App />);
+
+  scan('https://does-not-exist.example');
+
+  expect(await screen.findByText(/Failed to load page: net::ERR_NAME_NOT_RESOLVED/)).toBeInTheDocument();
+});
+
+test('shows a friendly message when the server can not be reached', async () => {
+  globalThis.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+  render(<App />);
+
+  scan('https://example.com');
+
+  expect(await screen.findByText(/Could not reach the server/)).toBeInTheDocument();
+});

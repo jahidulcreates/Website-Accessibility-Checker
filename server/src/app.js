@@ -1,3 +1,4 @@
+import cors from 'cors';
 import express from 'express';
 import { HttpError } from './errors.js';
 import { scanUrl } from './scanner.js';
@@ -5,6 +6,9 @@ import { assertPublicHost, validateUrl } from './validateUrl.js';
 
 export function createApp() {
   const app = express();
+
+  // only the frontend is allowed to call the API from a browser
+  app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/api/health', (req, res) => {
