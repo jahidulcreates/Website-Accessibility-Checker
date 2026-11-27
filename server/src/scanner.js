@@ -1,5 +1,6 @@
 import { getBrowser } from './browser.js';
 import { HttpError } from './errors.js';
+import { buildReport } from './report.js';
 import { getRules, runRules } from './ruleEngine.js';
 
 const SCAN_TIMEOUT = 15000;
@@ -46,5 +47,6 @@ async function inspectPage(context, url, rules) {
 
   const pageTitle = await page.title();
   const { issues, ruleErrors } = await runRules(page, rules);
-  return { pageTitle, issues, ruleErrors };
+  const report = buildReport(rules, issues, ruleErrors);
+  return { pageTitle, ...report, ruleErrors };
 }
