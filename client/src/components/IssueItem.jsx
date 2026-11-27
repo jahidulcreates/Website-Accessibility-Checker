@@ -12,6 +12,12 @@ function IssueItem({ issue }) {
         {issue.needsReview && <span className="tag review">Check manually</span>}
       </p>
 
+      {issue.fix && (
+        <p className="fix">
+          <strong>How to fix:</strong> {issue.fix}
+        </p>
+      )}
+
       {showColors && (
         <div className="colors">
           <p>

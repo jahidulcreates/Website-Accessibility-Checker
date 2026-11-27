@@ -23,6 +23,8 @@ export default {
   level: 'AA',
   severity: 'serious',
   description: 'Text needs enough contrast with its background to be readable',
+  fix: 'Make the text color darker or the background lighter (or the other way around) until the contrast reaches the required ratio.',
+  helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html',
 
   async run(page) {
     // Step 1: get the colors and font info for all text elements in one call.
@@ -58,6 +60,7 @@ export default {
         selector: result.locations[i].selector,
         htmlSnippet: result.locations[i].htmlSnippet,
         details: problem.details,
+        fix: problem.fix,
       };
       if (problem.severity) issue.severity = problem.severity;
       if (problem.needsReview) issue.needsReview = true;
@@ -97,6 +100,10 @@ function checkCandidate(candidate) {
       message: 'Text is over a background image, check contrast manually',
       severity: 'minor',
       needsReview: true,
+      fix:
+        'Check by eye that the text stays readable over every part of the image. If it does not, add a solid or semi-transparent background behind the text. It needs a contrast of at least ' +
+        required +
+        ':1.',
       details: {
         foreground: toHex(textColor),
         background: null,
@@ -134,6 +141,7 @@ function checkCandidate(candidate) {
   return {
     index: candidate.index,
     message: 'Contrast ratio ' + ratio + ':1 is below the required ' + required + ':1',
+    fix: 'Darken the text or lighten the background until the contrast is at least ' + required + ':1.',
     details: {
       foreground: toHex(foreground),
       background: toHex(background),

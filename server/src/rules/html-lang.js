@@ -5,6 +5,8 @@ export default {
   level: 'A',
   severity: 'serious',
   description: 'The <html> element must have a non-empty lang attribute',
+  fix: 'Add a lang attribute to the <html> element with the main language of the page, for example lang="en".',
+  helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/language-of-page.html',
 
   async run(page) {
     const { lang, tag } = await page.$eval('html', (el) => ({

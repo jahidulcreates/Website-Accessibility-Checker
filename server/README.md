@@ -70,6 +70,8 @@ npm test
       "wcagCriterion": "1.4.3",
       "level": "AA",
       "severity": "serious",
+      "fix": "Make the text color darker or the background lighter (or the other way around) until the contrast reaches the required ratio.",
+      "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html",
       "status": "failed",
       "issueCount": 1
     },
@@ -79,6 +81,8 @@ npm test
       "wcagCriterion": "3.1.1",
       "level": "A",
       "severity": "serious",
+      "fix": "Add a lang attribute to the <html> element with the main language of the page, for example lang=\"en\".",
+      "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/language-of-page.html",
       "status": "passed",
       "issueCount": 0
     }
@@ -92,6 +96,7 @@ npm test
       "wcagCriterion": "1.4.3",
       "level": "AA",
       "severity": "serious",
+      "fix": "Darken the text or lighten the background until the contrast is at least 4.5:1.",
       "details": {
         "foreground": "#999999",
         "background": "#ffffff",
@@ -125,18 +130,36 @@ npm test
 ### Rules
 
 Each rule has `id`, `name`, `wcagCriterion`, `level` (A or AA), `severity`,
-`issueCount` and a `status`:
+`fix`, `helpUrl`, `issueCount` and a `status`:
 
 - `passed`: no issues
 - `failed`: at least one issue
 - `review`: only issues that need a manual check
 - `error`: the rule crashed (it is also listed in `ruleErrors`)
 
+`fix` is general advice on how to fix the rule's problems. `helpUrl` links to
+the W3C "Understanding" page for the rule's WCAG criterion.
+
+Current rules:
+
+| id | WCAG | Level | Checks |
+| --- | --- | --- | --- |
+| `color-contrast` | 1.4.3 | AA | Text contrast against its background |
+| `form-label` | 4.1.2 | A | Form fields have a label |
+| `heading-structure` | 1.3.1 | A | One h1, no skipped heading levels, no empty headings |
+| `html-lang` | 3.1.1 | A | `<html>` has a `lang` attribute |
+| `image-alt` | 1.1.1 | A | Images have alt text |
+| `link-text` | 2.4.4 | A | Links have text that says where they go |
+
 ### Issues
 
 Each issue has `ruleId`, `message`, `selector`, `htmlSnippet`, `wcagCriterion`,
-`level` and `severity` (critical, serious, moderate or minor). An issue can
-use a different severity, criterion or level than its rule.
+`level`, `severity` (critical, serious, moderate or minor) and `fix`. An issue
+can use a different severity, criterion, level or fix than its rule. `fix` is
+the rule's fix unless the issue needs different advice, for example a field
+that only has a placeholder, an empty heading, text over a background image,
+or a link with no text at all. color-contrast puts the required ratio in its
+fix.
 
 Optional fields:
 
@@ -174,10 +197,16 @@ export default {
   level: 'A',          // A or AA
   severity: 'serious', // critical, serious, moderate or minor
   description: '...',
+  fix: 'Add a lang attribute to the <html> element, for example lang="en".',
+  helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/language-of-page.html',
   async run(page) {
-    return []; // [{ ruleId, message, selector, htmlSnippet }]
+    // [{ ruleId, message, selector, htmlSnippet }], optional severity,
+    // wcagCriterion, level, fix, needsReview and details
+    return [];
   },
 };
 ```
 
-If a rule throws, it shows up in `ruleErrors` and the rest still run.
+All fields except `run` are required, and `fix` and `helpUrl` can't be empty,
+or the server won't start. If a rule throws, it shows up in `ruleErrors` and
+the rest still run.

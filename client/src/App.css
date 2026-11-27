@@ -27,6 +27,19 @@ h2 {
   margin-top: 0;
 }
 
+/* hidden on screen but still read by screen readers */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* visible focus outline on everything you can tab to */
 a:focus-visible,
 button:focus-visible,
@@ -269,6 +282,14 @@ button {
   padding: 0 4px 16px;
 }
 
+.help-link {
+  margin-top: 0;
+}
+
+.help-link a {
+  color: #1d4ed8;
+}
+
 /* ---------- issues ---------- */
 
 .issue {
@@ -303,6 +324,12 @@ button {
   background-color: #ede9fe;
   border: 1px solid #4c1d95;
   font-weight: bold;
+}
+
+.fix {
+  padding: 8px;
+  border-left: 4px solid #14532d;
+  background-color: #f0fdf4;
 }
 
 .colors {

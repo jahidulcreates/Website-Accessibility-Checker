@@ -79,3 +79,28 @@ test('shows a friendly message when the server can not be reached', async () => 
 
   expect(await screen.findByText(/Could not reach the server/)).toBeInTheDocument();
 });
+
+test('issues show a "How to fix" line with the fix', async () => {
+  mockFetch(true, mockReport);
+  render(<App />);
+
+  scan('https://example.com');
+
+  expect(await screen.findAllByText('How to fix:')).toHaveLength(2);
+  expect(
+    screen.getByText('Darken the text or lighten the background until the contrast is at least 4.5:1.'),
+  ).toBeInTheDocument();
+});
+
+test('rules link to the W3C criterion page in a new tab', async () => {
+  mockFetch(true, mockReport);
+  render(<App />);
+
+  scan('https://example.com');
+
+  const link = await screen.findByRole('link', { name: /Learn more about this criterion.*Color contrast/ });
+  expect(link).toHaveAttribute('href', 'https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(link).toHaveTextContent('opens in a new tab');
+});

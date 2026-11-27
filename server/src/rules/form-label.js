@@ -5,6 +5,8 @@ export default {
   level: 'A',
   severity: 'critical',
   description: 'Form fields need a label so screen reader users know what to enter',
+  fix: 'Add a visible <label> and connect it to the field with for and id, or give the field an aria-label if a visible label is not possible.',
+  helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/name-role-value.html',
 
   async run(page) {
     const problems = await page.evaluate(findLabelProblems);
@@ -73,7 +75,7 @@ function findLabelProblems() {
     return parts.join(' > ');
   }
 
-  function addProblem(el, message, severity, wcagCriterion) {
+  function addProblem(el, message, severity, wcagCriterion, fix) {
     const problem = {
       message: message,
       selector: selectorFor(el),
@@ -81,6 +83,7 @@ function findLabelProblems() {
     };
     if (severity) problem.severity = severity;
     if (wcagCriterion) problem.wcagCriterion = wcagCriterion;
+    if (fix) problem.fix = fix;
     problems.push(problem);
   }
 
@@ -125,7 +128,13 @@ function findLabelProblems() {
     if (hasLabel(field)) continue;
 
     if (hasText(field.getAttribute('placeholder'))) {
-      addProblem(field, 'Placeholder is used instead of a label', 'serious', '3.3.2');
+      addProblem(
+        field,
+        'Placeholder is used instead of a label',
+        'serious',
+        '3.3.2',
+        'Add a visible <label> for this field. The placeholder disappears as soon as someone starts typing, so it can not replace a label.',
+      );
     } else {
       addProblem(field, 'Form field has no label');
     }

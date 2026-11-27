@@ -8,8 +8,26 @@ const mockReport = {
   grade: 'C',
   summary: { total: 2, critical: 0, serious: 1, moderate: 0, minor: 1, needsReview: 1 },
   rules: [
-    { id: 'color-contrast', name: 'Color contrast', wcagCriterion: '1.4.3', level: 'AA', status: 'failed', issueCount: 2 },
-    { id: 'html-lang', name: 'Page language', wcagCriterion: '3.1.1', level: 'A', status: 'passed', issueCount: 0 },
+    {
+      id: 'color-contrast',
+      name: 'Color contrast',
+      wcagCriterion: '1.4.3',
+      level: 'AA',
+      status: 'failed',
+      issueCount: 2,
+      fix: 'Darken the text or lighten the background until the contrast reaches the required ratio.',
+      helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html',
+    },
+    {
+      id: 'html-lang',
+      name: 'Page language',
+      wcagCriterion: '3.1.1',
+      level: 'A',
+      status: 'passed',
+      issueCount: 0,
+      fix: 'Add a lang attribute to the <html> element, for example lang="en".',
+      helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/language-of-page.html',
+    },
   ],
   issues: [
     {
@@ -20,6 +38,7 @@ const mockReport = {
       wcagCriterion: '1.4.3',
       level: 'AA',
       severity: 'serious',
+      fix: 'Darken the text or lighten the background until the contrast is at least 4.5:1.',
       details: { foreground: '#999999', background: '#ffffff', ratio: 2.85, required: 4.5 },
     },
     {
@@ -31,6 +50,7 @@ const mockReport = {
       level: 'AA',
       severity: 'minor',
       needsReview: true,
+      fix: 'Check by eye that the text stays readable over every part of the image.',
       details: { foreground: '#ffffff', background: null, ratio: null, required: 3 },
     },
   ],

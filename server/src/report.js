@@ -18,8 +18,14 @@ export function buildReport(rules, issues, ruleErrors) {
   const ruleResults = [];
   let totalPenalty = 0;
 
+  // every issue gets a fix: its own one if the rule set it, otherwise the rule's
+  const issuesWithFix = issues.map((issue) => {
+    const rule = rules.find((r) => r.id === issue.ruleId);
+    return { ...issue, fix: issue.fix || rule?.fix };
+  });
+
   for (const rule of rules) {
-    const ruleIssues = issues.filter((issue) => issue.ruleId === rule.id);
+    const ruleIssues = issuesWithFix.filter((issue) => issue.ruleId === rule.id);
     const crashed = ruleErrors.some((error) => error.ruleId === rule.id);
 
     ruleResults.push({
@@ -28,6 +34,8 @@ export function buildReport(rules, issues, ruleErrors) {
       wcagCriterion: rule.wcagCriterion,
       level: rule.level,
       severity: rule.severity,
+      fix: rule.fix,
+      helpUrl: rule.helpUrl,
       status: getStatus(ruleIssues, crashed),
       issueCount: ruleIssues.length,
     });
@@ -40,9 +48,9 @@ export function buildReport(rules, issues, ruleErrors) {
   return {
     score: score,
     grade: getGrade(score),
-    summary: countIssues(issues),
+    summary: countIssues(issuesWithFix),
     rules: sortRules(ruleResults),
-    issues: sortIssues(issues),
+    issues: sortIssues(issuesWithFix),
   };
 }
 

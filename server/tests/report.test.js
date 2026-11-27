@@ -76,6 +76,18 @@ describe('buildReport', () => {
     expect(report.score).toBe(100);
   });
 
+  it('puts the rule fix on issues that have none and keeps issue-level fixes', () => {
+    const withFix = rules.map((rule) => ({ ...rule, fix: rule.id + ' fix', helpUrl: 'https://example.com/' + rule.id }));
+    const issues = [makeIssue('image-alt', 'critical'), { ...makeIssue('image-alt', 'minor'), fix: 'own fix' }];
+    const report = buildReport(withFix, issues, []);
+
+    expect(report.issues.map((issue) => issue.fix)).toEqual(['image-alt fix', 'own fix']);
+    expect(findRule(report, 'image-alt')).toMatchObject({
+      fix: 'image-alt fix',
+      helpUrl: 'https://example.com/image-alt',
+    });
+  });
+
   it('adds rule info and issue counts', () => {
     const issues = [makeIssue('image-alt', 'critical'), makeIssue('image-alt', 'minor')];
     const rule = findRule(buildReport(rules, issues, []), 'image-alt');

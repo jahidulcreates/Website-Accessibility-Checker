@@ -5,6 +5,8 @@ export default {
   level: 'A',
   severity: 'moderate',
   description: 'Headings should start at level 1 and not skip levels so the page outline makes sense',
+  fix: 'Use one <h1> for the page title, then h2 for sections, h3 inside those and so on, without skipping levels.',
+  helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/info-and-relationships.html',
 
   async run(page) {
     const problems = await page.evaluate(findHeadingProblems);
@@ -96,7 +98,7 @@ function findHeadingProblems() {
     return parts.join(' > ');
   }
 
-  function addProblem(el, message, severity, wcagCriterion, level) {
+  function addProblem(el, message, severity, wcagCriterion, level, fix) {
     const problem = {
       message: message,
       selector: selectorFor(el),
@@ -105,6 +107,7 @@ function findHeadingProblems() {
     if (severity) problem.severity = severity;
     if (wcagCriterion) problem.wcagCriterion = wcagCriterion;
     if (level) problem.level = level;
+    if (fix) problem.fix = fix;
     problems.push(problem);
   }
 
@@ -160,7 +163,14 @@ function findHeadingProblems() {
 
     // 2.4.6 is a Level AA criterion, not A like the rule itself
     if (!headingHasName(current.element)) {
-      addProblem(current.element, 'Heading is empty', 'serious', '2.4.6', 'AA');
+      addProblem(
+        current.element,
+        'Heading is empty',
+        'serious',
+        '2.4.6',
+        'AA',
+        'Add text to the heading, or remove the element if it is only used for spacing or styling.',
+      );
     }
   }
 

@@ -7,7 +7,7 @@ const LEVELS = ['A', 'AA'];
 const SEVERITIES = ['critical', 'serious', 'moderate', 'minor'];
 
 function checkRule(rule, file) {
-  const missing = ['id', 'name', 'wcagCriterion', 'description'].filter((key) => !rule?.[key]);
+  const missing = ['id', 'name', 'wcagCriterion', 'description', 'fix', 'helpUrl'].filter((key) => !rule?.[key]);
   if (missing.length) throw new Error(`${file}: missing ${missing.join(', ')}`);
   if (!LEVELS.includes(rule.level)) throw new Error(`${file}: level must be A or AA`);
   if (!SEVERITIES.includes(rule.severity)) throw new Error(`${file}: invalid severity "${rule.severity}"`);

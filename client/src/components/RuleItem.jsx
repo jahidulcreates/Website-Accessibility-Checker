@@ -30,6 +30,17 @@ function RuleItem({ rule, issues }) {
 
       {open && (
         <div className="rule-body">
+          {rule.helpUrl && (
+            <p className="help-link">
+              <a href={rule.helpUrl} target="_blank" rel="noopener noreferrer">
+                Learn more about this criterion
+                <span className="visually-hidden">
+                  {' '}
+                  (WCAG {rule.wcagCriterion}, {rule.name}, opens in a new tab)
+                </span>
+              </a>
+            </p>
+          )}
           {rule.status === 'error' && <p>This rule crashed while checking the page, so it was skipped.</p>}
           {rule.status === 'passed' && <p>No issues found for this rule.</p>}
           {issues.length > 0 && (

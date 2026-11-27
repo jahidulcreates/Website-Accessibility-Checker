@@ -5,6 +5,8 @@ export default {
   level: 'A',
   severity: 'critical',
   description: 'Images need alt text or an accessible name so screen reader users know what they show',
+  fix: 'Add alt text that describes what the image shows or what it does. If the image is only decoration, use alt="" so screen readers skip it.',
+  helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/non-text-content.html',
 
   async run(page) {
     const problems = await page.evaluate(findImageProblems);
@@ -53,12 +55,13 @@ function findImageProblems() {
     return parts.join(' > ');
   }
 
-  function report(el, message, severity) {
+  function report(el, message, severity, fix) {
     problems.push({
       message,
       selector: selectorFor(el),
       htmlSnippet: el.outerHTML.slice(0, 200),
       ...(severity && { severity }),
+      ...(fix && { fix }),
     });
   }
 
@@ -69,7 +72,12 @@ function findImageProblems() {
     if (alt === undefined) {
       if (!hasAriaName(img)) report(img, 'Image has no alt attribute');
     } else if (FILE_NAME.test(alt) || GENERIC_WORDS.has(alt.toLowerCase())) {
-      report(img, `Alt text "${alt}" is probably not descriptive`, 'minor');
+      report(
+        img,
+        `Alt text "${alt}" is probably not descriptive`,
+        'minor',
+        'Replace the alt text with a short description of what the image shows, for example "Dog catching a frisbee" instead of "photo" or a file name.',
+      );
     }
   }
 
