@@ -164,6 +164,33 @@ button {
   font-weight: bold;
 }
 
+/* ---------- export ---------- */
+
+.export-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.export-button {
+  padding: 8px 16px;
+  color: #1d4ed8;
+  background-color: #ffffff;
+  border: 2px solid #1d4ed8;
+  border-radius: 4px;
+}
+
+.export-button:hover {
+  background-color: #eff4ff;
+}
+
+.export-button[aria-disabled='true'] {
+  color: #4b5563;
+  border-color: #4b5563;
+  cursor: progress;
+}
+
 .severity-counts {
   list-style: none;
   padding: 0;

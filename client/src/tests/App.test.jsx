@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
 import mockReport from './mockReport';
 
@@ -103,4 +103,70 @@ test('rules link to the W3C criterion page in a new tab', async () => {
   expect(link).toHaveAttribute('target', '_blank');
   expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   expect(link).toHaveTextContent('opens in a new tab');
+});
+
+// scan returns the mock report, export calls get the given response
+function mockScanThenExport(exportResponse) {
+  globalThis.fetch = vi.fn((url) => {
+    if (url === '/api/scan') {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(mockReport) });
+    }
+    return Promise.resolve(exportResponse);
+  });
+}
+
+test('download buttons appear only after a scan', async () => {
+  mockFetch(true, mockReport);
+  render(<App />);
+
+  expect(screen.queryByRole('button', { name: 'Download PDF' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Download CSV' })).not.toBeInTheDocument();
+
+  scan('https://example.com');
+
+  expect(await screen.findByRole('button', { name: 'Download PDF' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Download CSV' })).toBeInTheDocument();
+});
+
+test('clicking Download CSV posts the report and saves the file', async () => {
+  // jsdom has no blob URLs and can't follow download links, so stub them
+  URL.createObjectURL = vi.fn(() => 'blob:report');
+  URL.revokeObjectURL = vi.fn();
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+  mockScanThenExport({
+    ok: true,
+    headers: new Headers({
+      'Content-Disposition': 'attachment; filename="accessibility-report-example.com-2026-11-10.csv"',
+    }),
+    blob: () => Promise.resolve(new Blob(['csv'], { type: 'text/csv' })),
+  });
+  render(<App />);
+
+  scan('https://example.com');
+  fireEvent.click(await screen.findByRole('button', { name: 'Download CSV' }));
+
+  await waitFor(() => expect(clickSpy).toHaveBeenCalled());
+  expect(fetch).toHaveBeenLastCalledWith('/api/export/csv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(mockReport),
+  });
+  expect(clickSpy.mock.contexts[0].download).toBe('accessibility-report-example.com-2026-11-10.csv');
+
+  clickSpy.mockRestore();
+});
+
+test('export failure shows an error message', async () => {
+  mockScanThenExport({
+    ok: false,
+    headers: new Headers(),
+    json: () => Promise.resolve({ error: 'Report has 1001 issues, the export limit is 1000' }),
+  });
+  render(<App />);
+
+  scan('https://example.com');
+  fireEvent.click(await screen.findByRole('button', { name: 'Download PDF' }));
+
+  expect(await screen.findByText(/Report has 1001 issues, the export limit is 1000/)).toBeInTheDocument();
 });

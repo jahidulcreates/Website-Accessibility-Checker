@@ -1,14 +1,28 @@
 import cors from 'cors';
 import express from 'express';
 import { HttpError } from './errors.js';
+import { renderPdf } from './export/renderPdf.js';
+import { reportHtml } from './export/reportHtml.js';
+import { reportToCsv } from './export/toCsv.js';
+import { exportFilename, validateReport } from './export/validateReport.js';
 import { scanUrl } from './scanner.js';
 import { assertPublicHost, validateUrl } from './validateUrl.js';
 
 export function createApp() {
   const app = express();
 
-  // only the frontend is allowed to call the API from a browser
-  app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+  // only the frontend is allowed to call the API from a browser.
+  // Content-Disposition is exposed so the browser can read the download filename.
+  app.use(
+    cors({
+      origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+      exposedHeaders: ['Content-Disposition'],
+    }),
+  );
+
+  // Export routes get the whole report in the body, so they get a bigger limit.
+  // The second parser skips requests the first one already parsed.
+  app.use('/api/export', express.json({ limit: '2mb' }));
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/api/health', (req, res) => {
@@ -19,6 +33,25 @@ export function createApp() {
     const url = validateUrl(req.body?.url);
     await assertPublicHost(url);
     res.json(await scanUrl(url.href));
+  });
+
+  app.post('/api/export/csv', (req, res) => {
+    const report = validateReport(req.body);
+    res.set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${exportFilename(report, 'csv')}"`,
+    });
+    res.send(reportToCsv(report));
+  });
+
+  app.post('/api/export/pdf', async (req, res) => {
+    const report = validateReport(req.body);
+    const pdf = await renderPdf(reportHtml(report));
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${exportFilename(report, 'pdf')}"`,
+    });
+    res.send(pdf);
   });
 
   app.use((req, res) => {
@@ -32,6 +65,11 @@ export function createApp() {
 function errorHandler(err, req, res, _next) {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON body' });
+  }
+
+  if (err.type === 'entity.too.large') {
+    const limit = req.path.startsWith('/api/export') ? '2 MB' : '10 KB';
+    return res.status(413).json({ error: 'Request body is too large, the limit is ' + limit });
   }
 
   const status = err.status || 500;

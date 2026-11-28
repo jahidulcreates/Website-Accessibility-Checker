@@ -180,9 +180,64 @@ own. Issues with `needsReview` don't count. The score never goes below 0.
 Errors come back as `{ "error": "..." }` with status:
 
 - 400: missing or invalid URL, or invalid JSON
+- 413: the request body is over 10 KB
 - 502: the page failed to load
 - 504: the scan took over 15 seconds
 - 500: something else went wrong on the server
+
+### Export
+
+The export endpoints turn a finished report into a file. They take the report
+object exactly as `/api/scan` returned it, so nothing is scanned again.
+
+```bash
+curl -X POST http://localhost:3001/api/export/csv   -H "Content-Type: application/json"   --data @report.json -o report.csv
+```
+
+`POST /api/export/csv` returns one row per issue:
+
+- `Content-Type: text/csv; charset=utf-8`
+- `Content-Disposition: attachment; filename="accessibility-report-<hostname>-<YYYY-MM-DD>.csv"`
+
+Columns, in this order:
+
+| Column | From |
+| --- | --- |
+| `rule_id` | `issue.ruleId` |
+| `rule_name` | the rule's `name` |
+| `wcag_criterion` | `issue.wcagCriterion` |
+| `level` | `issue.level` |
+| `severity` | `issue.severity` |
+| `needs_review` | `yes` or `no` |
+| `message` | `issue.message` |
+| `selector` | `issue.selector` |
+| `html_snippet` | `issue.htmlSnippet` |
+| `fix` | `issue.fix` |
+| `help_url` | the rule's `helpUrl` |
+
+The file starts with a UTF-8 BOM so Excel shows non-English characters
+correctly. Every field is quoted, line breaks inside a field become spaces,
+and a cell that starts with `=`, `+`, `-` or `@` gets a `'` in front so
+spreadsheets don't run it as a formula.
+
+`POST /api/export/pdf` returns an A4 PDF with the score, issue counts, one
+section per rule (in report order) and the issues of failed and review rules:
+
+- `Content-Type: application/pdf`
+- `Content-Disposition: attachment; filename="accessibility-report-<hostname>-<YYYY-MM-DD>.pdf"`
+
+The PDF is printed by the shared Playwright browser. Snippets come from other
+sites, so every value is HTML-escaped, JavaScript is turned off and all
+network requests from the PDF page are blocked.
+
+The date in the filename is the scan date (`scannedAt`).
+
+Export errors come back as `{ "error": "..." }` with status:
+
+- 400: invalid JSON, or the body is not a report (missing `url`, `rules` or
+  `summary`, or `issues` is not an array)
+- 413: the body is over 2 MB, or the report has more than 1000 issues
+- 500: the PDF could not be created
 
 ## Adding a rule
 

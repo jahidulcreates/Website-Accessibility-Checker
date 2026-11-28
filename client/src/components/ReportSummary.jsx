@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import ExportButtons from './ExportButtons';
 
 const severities = ['critical', 'serious', 'moderate', 'minor'];
 
@@ -45,6 +46,9 @@ function ReportSummary({ report }) {
       <p>
         {report.summary.total} issues in total, {report.summary.needsReview} need a manual check.
       </p>
+
+      <h3>Download the report</h3>
+      <ExportButtons report={report} />
     </section>
   );
 }

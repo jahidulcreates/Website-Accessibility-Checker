@@ -1,0 +1,1150 @@
+# Website Accessibility Checker: The Complete Beginner's Guide
+
+This guide explains the whole project from zero. You don't need to know
+React, Express or Playwright before reading it. Read it top to bottom the
+first time. After that, use the table of contents to jump around.
+
+## Table of contents
+
+1. [What the project does](#1-what-the-project-does)
+2. [Words you need to know](#2-words-you-need-to-know)
+3. [The big picture](#3-the-big-picture)
+4. [Folder structure](#4-folder-structure)
+5. [Install and run it](#5-install-and-run-it)
+6. [What happens when you click "Scan"](#6-what-happens-when-you-click-scan)
+7. [Backend (server) explained file by file](#7-backend-server-explained-file-by-file)
+8. [API routes](#8-api-routes)
+9. [The six accessibility rules](#9-the-six-accessibility-rules)
+10. [Score and grade](#10-score-and-grade)
+11. [Exporting to PDF and CSV](#11-exporting-to-pdf-and-csv)
+12. [Security](#12-security)
+13. [Frontend (client) explained file by file](#13-frontend-client-explained-file-by-file)
+14. [Accessibility of the app itself](#14-accessibility-of-the-app-itself)
+15. [How Playwright is used](#15-how-playwright-is-used)
+16. [Tests](#16-tests)
+17. [How to add a new rule](#17-how-to-add-a-new-rule)
+18. [Project history](#18-project-history)
+19. [Known limitations](#19-known-limitations)
+20. [Common problems and fixes](#20-common-problems-and-fixes)
+
+---
+
+## 1. What the project does
+
+You type the address of a web page (for example `https://example.com`). The
+app opens that page in a hidden browser, checks it for accessibility
+problems, and shows you a report:
+
+- a **score** from 0 to 100 and a **grade** (A to F)
+- a list of **rules** (things it checked), each marked Passed, Failed,
+  Needs review or Could not run
+- every **issue** it found, with the exact HTML element, why it is a
+  problem, and **how to fix it**
+- buttons to **download the report** as a PDF or a CSV (spreadsheet) file
+
+The checks follow **WCAG 2.2, Level A and AA**. WCAG is the international
+standard for making websites usable by people with disabilities.
+
+## 2. Words you need to know
+
+| Word | Meaning |
+| --- | --- |
+| **Accessibility (a11y)** | Making websites usable for everyone, including blind people using screen readers, people who can't use a mouse, people with low vision or color blindness. |
+| **WCAG** | Web Content Accessibility Guidelines. The official rule book from the W3C. Version 2.2 is the latest. |
+| **Success criterion** | One numbered rule in WCAG, like `1.1.1 Non-text Content`. |
+| **Level A / AA / AAA** | How strict a criterion is. A is the minimum, AA is what most laws require, AAA is the strictest. This project checks A and AA. |
+| **Screen reader** | Software that reads the screen out loud for blind users (NVDA, JAWS, VoiceOver). |
+| **Frontend / client** | The part you see in the browser. Here: a React app in `client/`. |
+| **Backend / server** | The part that runs on a computer and does the heavy work. Here: an Express app in `server/`. |
+| **API** | The set of URLs the frontend calls to ask the backend for something. |
+| **Route / endpoint** | One URL of the API, for example `POST /api/scan`. |
+| **HTTP method** | The type of request. `GET` reads something, `POST` sends data. |
+| **JSON** | A text format for data: `{ "url": "https://example.com" }`. |
+| **Status code** | A number the server sends back. 200 = OK, 400 = your request is wrong, 500 = server broke. |
+| **Node.js** | Lets you run JavaScript outside the browser. The server runs on it. |
+| **npm** | Node's package manager. Installs libraries listed in `package.json`. |
+| **Express** | A small Node library for building web servers and APIs. |
+| **React** | A library for building user interfaces out of "components". |
+| **Component** | A reusable piece of UI written as a JavaScript function, like `ScanForm`. |
+| **State** | Data a component remembers, like "is it loading?". Changing state redraws the UI. |
+| **Vite** | The tool that runs the React app during development and builds it for production. |
+| **Playwright** | A library that controls a real browser from code. We use it to open the page we scan. |
+| **Headless Chromium** | Chrome without a window. It loads pages like normal Chrome but you don't see it. |
+| **DOM** | The tree of HTML elements the browser builds from a page. Rules inspect it. |
+| **CSS selector** | A short path that points to one element, like `body > div > p:nth-of-type(2)`. |
+| **Vitest** | The test runner used on both server and client. |
+| **SSRF** | Server-Side Request Forgery. An attack where someone tricks the server into loading private addresses. We block it (see [Security](#12-security)). |
+| **CORS** | A browser rule that decides which websites may call our API. |
+
+## 3. The big picture
+
+```
+ ┌──────────────────────────┐         ┌───────────────────────────────────┐
+ │  Browser (you)           │         │  Server (Node.js + Express)       │
+ │                          │         │  port 3001                        │
+ │  React app (Vite)        │  HTTP   │                                   │
+ │  http://localhost:5173   │ ──────► │  /api/scan  ──► scanner.js        │
+ │                          │  JSON   │                   │               │
+ │  - ScanForm              │ ◄────── │                   ▼               │
+ │  - ReportSummary         │         │           Playwright + Chromium   │
+ │  - RuleList / RuleItem   │         │           opens the target page   │
+ │  - IssueItem             │         │                   │               │
+ │  - ExportButtons         │         │                   ▼               │
+ └──────────────────────────┘         │           ruleEngine.js runs      │
+                                      │           6 rules in /rules       │
+                                      │                   │               │
+                                      │                   ▼               │
+                                      │           report.js: score,       │
+                                      │           grade, sorting          │
+                                      │                                   │
+                                      │  /api/export/csv ──► toCsv.js     │
+                                      │  /api/export/pdf ──► reportHtml + │
+                                      │                      renderPdf    │
+                                      └───────────────────────────────────┘
+```
+
+Two separate programs run at the same time:
+
+1. **Server** on port **3001**. It owns the hidden browser and does all the
+   checking.
+2. **Client** on port **5173**. It shows the form and the report.
+
+When the client calls `/api/...`, Vite forwards (proxies) the request to the
+server on port 3001. That is set up in `client/vite.config.js`.
+
+### Tech stack
+
+| Part | Tool | Version (from package.json) |
+| --- | --- | --- |
+| Runtime | Node.js | 20 or newer |
+| Server framework | Express | 5 |
+| Browser automation | Playwright (Chromium) | 1.65 |
+| Server config | dotenv | reads `.env` |
+| Cross-origin | cors | |
+| Frontend | React | 19 |
+| Dev server / build | Vite | 8 |
+| Tests (both) | Vitest | 4 (server), 5 (client) |
+| Server HTTP tests | supertest | |
+| Client UI tests | React Testing Library + jsdom | |
+| Run both at once | concurrently | root `package.json` |
+
+## 4. Folder structure
+
+```
+Website-Accessibility-Checker/
+├── package.json            root scripts: install-all, dev, test
+├── README.md               short setup guide
+├── docs/
+│   └── PROJECT_GUIDE.md    this file
+│
+├── server/                 BACKEND
+│   ├── package.json        server dependencies and scripts
+│   ├── .env.example        copy to .env, holds PORT and CLIENT_ORIGIN
+│   ├── README.md           API reference
+│   ├── src/
+│   │   ├── index.js        starts the browser and the server
+│   │   ├── app.js          Express app: middleware + all routes
+│   │   ├── browser.js      starts/stops the shared Chromium
+│   │   ├── scanner.js      opens a page, runs rules, adds timing
+│   │   ├── ruleEngine.js   loads rule files, runs them safely
+│   │   ├── report.js       score, grade, status, sorting
+│   │   ├── validateUrl.js  blocks bad and private URLs
+│   │   ├── errors.js       HttpError class (error + status code)
+│   │   ├── rules/          one file per accessibility rule
+│   │   │   ├── color-contrast.js
+│   │   │   ├── form-label.js
+│   │   │   ├── heading-structure.js
+│   │   │   ├── html-lang.js
+│   │   │   ├── image-alt.js
+│   │   │   └── link-text.js
+│   │   ├── utils/
+│   │   │   └── contrast.js color math from WCAG
+│   │   └── export/
+│   │       ├── validateReport.js  checks the body + builds filenames
+│   │       ├── toCsv.js           report -> CSV text
+│   │       ├── reportHtml.js      report -> printable HTML
+│   │       └── renderPdf.js       HTML -> PDF with Playwright
+│   └── tests/              15 test files, 103 tests
+│       └── fixtures/sampleReport.js   fake report for export tests
+│
+└── client/                 FRONTEND
+    ├── package.json
+    ├── index.html          the single HTML page, has <div id="root">
+    ├── vite.config.js      proxy /api -> server, test settings
+    └── src/
+        ├── main.jsx        mounts <App /> into #root
+        ├── App.jsx         main component, calls /api/scan
+        ├── App.css         all styles
+        ├── components/
+        │   ├── ScanForm.jsx
+        │   ├── ReportSummary.jsx
+        │   ├── ExportButtons.jsx
+        │   ├── RuleList.jsx
+        │   ├── RuleItem.jsx
+        │   └── IssueItem.jsx
+        └── tests/
+            ├── App.test.jsx   11 UI tests
+            ├── mockReport.js  fake report so tests don't need the server
+            └── setup.js       adds extra matchers like toBeInTheDocument
+```
+
+## 5. Install and run it
+
+You need **Node.js 20+**. Check with `node -v`.
+
+### First time setup (about 5 minutes)
+
+Run these from the project root folder:
+
+```bash
+npm install                                   # installs "concurrently" for the root
+npm run install-all                           # installs server and client libraries
+cd server && npx playwright install chromium  # downloads the hidden browser (~150 MB)
+cd ..
+cp server/.env.example server/.env            # creates the settings file
+```
+
+On Windows PowerShell, use `copy server\.env.example server\.env` for the last line.
+
+### Start the app
+
+```bash
+npm run dev
+```
+
+This starts both programs with `concurrently`:
+
+- server: `Listening on port 3001, 6 rule(s) loaded`
+- client: open **http://localhost:5173** in your browser
+
+### Settings (`server/.env`)
+
+| Name | Default | What it does |
+| --- | --- | --- |
+| `PORT` | `3001` | Port the server listens on |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | The only website allowed to call the API from a browser (CORS) |
+
+If you change `PORT`, start the client with `SERVER_PORT` set to the same
+number so the Vite proxy points to it.
+
+### All npm scripts
+
+| Where | Command | What it does |
+| --- | --- | --- |
+| root | `npm run install-all` | `npm install` in server and client |
+| root | `npm run dev` | Starts server and client together |
+| root | `npm test` | Runs server tests, then client tests |
+| server | `npm run dev` | `node --watch src/index.js`, restarts on file change |
+| server | `npm start` | Starts the server once |
+| server | `npm test` | `vitest run` |
+| client | `npm run dev` | Vite dev server on port 5173 |
+| client | `npm run build` | Builds the production files into `client/dist` |
+| client | `npm run preview` | Serves the built files |
+| client | `npm test` | `vitest run` |
+
+## 6. What happens when you click "Scan"
+
+Follow one scan from start to end. File names are in brackets.
+
+1. **You type a URL and press Scan** (`ScanForm.jsx`). The form checks that
+   it starts with `http://` or `https://`. If not, it shows an error and
+   stops. Nothing is sent.
+2. **The client sends a request** (`App.jsx`):
+   `POST /api/scan` with body `{ "url": "https://example.com" }`.
+   The screen shows "Scanning page, this can take up to 15 seconds...".
+3. **Vite forwards it** to `http://localhost:3001/api/scan`
+   (`vite.config.js`).
+4. **Express receives it** (`app.js`). The JSON body is parsed. Bodies over
+   10 KB are rejected.
+5. **The URL is checked** (`validateUrl.js`):
+   - Is it a real URL with http or https?
+   - Is it `localhost` or a private IP like `192.168.1.1`? Then reject.
+   - Look up the domain name (DNS). Does it point to a private IP? Then reject.
+6. **The scan starts** (`scanner.js`):
+   - A fresh, clean browser context is opened in the shared Chromium.
+   - The page is loaded and we wait for the `load` event.
+   - We wait up to 5 more seconds for the network to go quiet.
+   - The page title is read.
+   - The whole scan has a 15 second limit. After that: error 504.
+7. **The rules run** (`ruleEngine.js`). Each of the 6 rules looks at the page
+   and returns a list of issues. If one rule crashes, the others still run
+   and the crash is recorded in `ruleErrors`.
+8. **The report is built** (`report.js`): fix advice is added to every issue,
+   each rule gets a status, the score and grade are calculated, rules and
+   issues are sorted.
+9. **The browser context is closed** so nothing leaks between scans.
+10. **The server sends back the report as JSON.**
+11. **The client shows it** (`ReportSummary.jsx`, `RuleList.jsx`,
+    `RuleItem.jsx`, `IssueItem.jsx`). Focus moves to the "Scan report"
+    heading so keyboard and screen reader users land on the result.
+12. **Optional: you click Download PDF or CSV** (`ExportButtons.jsx`). The
+    client sends the report back to `/api/export/pdf` or `/api/export/csv`,
+    gets a file, and the browser saves it. The page is not scanned again.
+
+## 7. Backend (server) explained file by file
+
+All server code uses **ES modules** (`import` / `export`), turned on by
+`"type": "module"` in `server/package.json`.
+
+### `src/index.js`: the starting point
+
+Runs when you type `npm start`.
+
+1. Loads `.env` (`import 'dotenv/config'`).
+2. Starts the shared Chromium browser (`launchBrowser()`).
+3. Loads all rules once (`getRules()`), so a broken rule file stops the server
+   at startup instead of during a scan.
+4. Starts listening on `PORT`.
+5. On Ctrl+C (`SIGINT`) or `SIGTERM`, closes the server and the browser
+   cleanly.
+
+### `src/app.js`: the Express app
+
+`createApp()` builds and returns the app. It is a separate function so the
+tests can create the app without starting a real server.
+
+What it sets up, in order:
+
+1. **CORS**: only `CLIENT_ORIGIN` may call the API from a browser. The
+   `Content-Disposition` header is exposed so the frontend can read the
+   download file name.
+2. **JSON body parsers**:
+   - `/api/export/*` accepts up to **2 MB** (a full report is big).
+   - everything else accepts up to **10 KB** (a scan only sends a URL).
+3. **The routes** (see [section 8](#8-api-routes)).
+4. **A 404 handler** for unknown URLs: `{ "error": "Not found" }`.
+5. **The error handler** (`errorHandler`), which turns any thrown error into
+   a JSON response:
+   - broken JSON → 400 `Invalid JSON body`
+   - body too big → 413 with the limit
+   - an `HttpError` → its own status and message
+   - anything else → 500 `Internal server error` (the real error is logged
+     to the console, never sent to the user)
+
+Express 5 catches errors thrown inside `async` route handlers on its own, so
+the routes don't need `try/catch`.
+
+### `src/errors.js`: `HttpError`
+
+```js
+throw new HttpError(400, 'Invalid URL');
+```
+
+A normal JavaScript `Error` with a `status` number attached. Any code can
+throw it, and the error handler sends that status and message to the client.
+
+### `src/browser.js`: one shared browser
+
+Starting Chromium takes about a second, so the server starts it **once** and
+reuses it for every scan and every PDF.
+
+- `launchBrowser()` starts it
+- `getBrowser()` returns it (throws if it was never started)
+- `closeBrowser()` closes it
+
+Each scan opens its own **browser context**: like a fresh incognito window
+with no cookies or history from other scans.
+
+### `src/scanner.js`: running one scan
+
+`scanUrl(url)`:
+
+1. Records the start time.
+2. Opens a new context.
+3. Runs `inspectPage` inside a **15 second timeout** (`withTimeout` uses
+   `Promise.race` between the real work and a timer).
+4. Returns `url`, `scannedAt`, `durationMs` plus the report.
+5. Always closes the context in `finally`, even after an error or timeout.
+
+`inspectPage`:
+
+- `page.goto(url, { waitUntil: 'load' })`. If this fails → `HttpError(502)`.
+- `waitForLoadState('networkidle', { timeout: 5000 })`. Best effort: some
+  pages keep making requests forever, so the error is ignored.
+- Reads `page.title()`, runs the rules, builds the report.
+
+### `src/ruleEngine.js`: loading and running rules
+
+- `loadRules()` reads every `.js` file in `src/rules/`, sorted
+  alphabetically, imports it, and checks it with `checkRule()`. A rule must
+  have `id`, `name`, `wcagCriterion`, `description`, `fix`, `helpUrl`, a
+  `level` of `A` or `AA`, a valid `severity` and a `run` function. If not,
+  the server refuses to start and tells you which file is wrong.
+- `getRules()` loads the rules once and remembers them (caching).
+- `runRules(page, rules)` runs each rule one after another. For each issue
+  it fills in `ruleId`, and uses the rule's `wcagCriterion`, `level` and
+  `severity` **unless the issue set its own**. A rule that throws is caught
+  and added to `ruleErrors`; the scan carries on.
+
+### `src/report.js`: score, status, sorting
+
+`buildReport(rules, issues, ruleErrors)` returns `score`, `grade`, `summary`,
+`rules` and `issues`. Details in [section 10](#10-score-and-grade).
+
+Rule **status**:
+
+| Status | When |
+| --- | --- |
+| `error` | The rule crashed |
+| `passed` | No issues |
+| `review` | Every issue is `needsReview` (the tool isn't sure) |
+| `failed` | At least one real issue |
+
+Sorting:
+
+- rules: failed → review → error → passed (same status stays alphabetical)
+- issues: critical → serious → moderate → minor (same severity stays in page
+  order)
+
+### `src/validateUrl.js`: URL safety
+
+- `validateUrl(input)` checks the text: not empty, parses as a URL, protocol
+  is http or https, host is not `localhost`, `*.localhost` or a private IP.
+- `assertPublicHost(url)` looks up the domain with DNS and rejects it if any
+  address is private. This stops tricks like a public domain name that points
+  to `127.0.0.1`.
+- `isPrivateIp(ip)` uses Node's `BlockList` with these ranges:
+  `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`,
+  `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `::`, `::1`,
+  `fc00::/7`, `fe80::/10`.
+
+### `src/utils/contrast.js`: color math
+
+Pure functions, no browser needed, so they are easy to test.
+
+| Function | Does |
+| --- | --- |
+| `parseColor(css)` | `"rgb(10,20,30)"`, `"rgba(...)"`, `"#abc"`, `"#aabbcc"`, `"transparent"` → `{ r, g, b, a }`, or `null` if unknown |
+| `blend(fg, bg)` | Puts a see-through color on top of a solid one. 50% black on white = gray |
+| `relativeLuminance(color)` | WCAG brightness formula, 0 (black) to 1 (white) |
+| `rawContrastRatio(a, b)` | `(lighter + 0.05) / (darker + 0.05)`, not rounded. Used for pass/fail |
+| `contrastRatio(a, b)` | Same, rounded to 2 decimals. Used for display |
+| `isLargeText(px, weight)` | Large = 24px+, or 18.66px+ and bold (700+) |
+| `requiredRatio(isLarge)` | 3 for large text, 4.5 for normal text |
+| `toHex(color)` | `{ r:255, g:0, b:0 }` → `"#ff0000"` |
+
+Why two ratio functions? Rounding 4.497 gives 4.5, which would wrongly pass.
+So the decision uses the exact number, and only the display is rounded.
+
+### `src/export/`: files for download
+
+See [section 11](#11-exporting-to-pdf-and-csv).
+
+## 8. API routes
+
+Base URL in development: `http://localhost:3001` (or through the Vite proxy
+at `http://localhost:5173`).
+
+| Method | Route | Body | Returns | Used by |
+| --- | --- | --- | --- | --- |
+| `GET` | `/api/health` | none | `{ "status": "ok" }` | Checking the server is alive |
+| `POST` | `/api/scan` | `{ "url": "https://..." }` (max 10 KB) | The full report as JSON | `App.jsx` |
+| `POST` | `/api/export/csv` | The report object (max 2 MB, max 1000 issues) | A `.csv` file | `ExportButtons.jsx` |
+| `POST` | `/api/export/pdf` | The report object (max 2 MB, max 1000 issues) | A `.pdf` file | `ExportButtons.jsx` |
+| any | anything else | | 404 `{ "error": "Not found" }` | |
+
+### `GET /api/health`
+
+```bash
+curl http://localhost:3001/api/health
+# {"status":"ok"}
+```
+
+### `POST /api/scan`
+
+```bash
+curl -X POST http://localhost:3001/api/scan \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com"}'
+```
+
+Response (shortened):
+
+```json
+{
+  "url": "https://example.com/",
+  "scannedAt": "2026-11-10T09:00:00.000Z",
+  "durationMs": 1830,
+  "pageTitle": "Example Domain",
+  "score": 95,
+  "grade": "A",
+  "summary": { "total": 1, "critical": 0, "serious": 1, "moderate": 0, "minor": 0, "needsReview": 0 },
+  "rules": [
+    {
+      "id": "color-contrast",
+      "name": "Color contrast",
+      "wcagCriterion": "1.4.3",
+      "level": "AA",
+      "severity": "serious",
+      "fix": "Make the text color darker ...",
+      "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html",
+      "status": "failed",
+      "issueCount": 1
+    }
+  ],
+  "issues": [
+    {
+      "ruleId": "color-contrast",
+      "message": "Contrast ratio 2.85:1 is below the required 4.5:1",
+      "selector": "body > div > p",
+      "htmlSnippet": "<p style=\"color: #999\">Light text</p>",
+      "wcagCriterion": "1.4.3",
+      "level": "AA",
+      "severity": "serious",
+      "fix": "Darken the text or lighten the background until the contrast is at least 4.5:1.",
+      "details": { "foreground": "#999999", "background": "#ffffff", "ratio": 2.85, "required": 4.5 }
+    }
+  ],
+  "ruleErrors": []
+}
+```
+
+#### Report fields
+
+| Field | Meaning |
+| --- | --- |
+| `url` | The page that was scanned |
+| `scannedAt` | When the scan started (ISO date) |
+| `durationMs` | How long it took, in milliseconds |
+| `pageTitle` | The page's `<title>` |
+| `score` | 0 to 100 |
+| `grade` | A, B, C, D or F |
+| `summary` | Counts: `total`, one per severity, and `needsReview` |
+| `rules` | One entry per rule that ran |
+| `issues` | Every problem found |
+| `ruleErrors` | Rules that crashed: `{ ruleId, message }` |
+
+#### Issue fields
+
+| Field | Meaning |
+| --- | --- |
+| `ruleId` | Which rule found it |
+| `message` | What is wrong, in plain words |
+| `selector` | CSS selector that points to the element |
+| `htmlSnippet` | The element's HTML, cut to 200 characters |
+| `wcagCriterion` / `level` | The WCAG rule broken (can differ from the rule's default) |
+| `severity` | `critical`, `serious`, `moderate` or `minor` |
+| `fix` | How to fix it |
+| `needsReview` | (optional) `true` if a person must check it by eye |
+| `details` | (optional) extra data. Contrast issues put colors and ratio here |
+
+#### Scan errors
+
+All errors look like `{ "error": "message" }`.
+
+| Status | When |
+| --- | --- |
+| 400 | No URL, invalid URL, not http/https, localhost/private address, domain can't be found, or broken JSON |
+| 413 | Body bigger than 10 KB |
+| 502 | The page failed to load |
+| 504 | The scan took more than 15 seconds |
+| 500 | Something else broke on the server |
+
+### `POST /api/export/csv` and `POST /api/export/pdf`
+
+Send the exact report you got from `/api/scan`:
+
+```bash
+curl -X POST http://localhost:3001/api/export/csv \
+  -H "Content-Type: application/json" \
+  --data @report.json -o report.csv
+```
+
+Response headers:
+
+- CSV: `Content-Type: text/csv; charset=utf-8`
+- PDF: `Content-Type: application/pdf`
+- both: `Content-Disposition: attachment; filename="accessibility-report-<hostname>-<YYYY-MM-DD>.<csv|pdf>"`
+
+Export errors:
+
+| Status | When |
+| --- | --- |
+| 400 | Broken JSON, or the body is not a report (missing `url`, `rules` or `summary`, or `issues` is not a list) |
+| 413 | Body over 2 MB, or more than 1000 issues |
+| 500 | The PDF could not be created |
+
+## 9. The six accessibility rules
+
+Each rule is one file in `server/src/rules/`. Most rules send a function into
+the page with `page.evaluate(...)`. That function runs **inside the hidden
+browser**, looks at the real DOM, and sends back a plain list of problems.
+Because it runs in the browser, all helper functions must be written inside
+it.
+
+Every rule skips elements that are hidden (`checkVisibility()`) or inside
+`aria-hidden="true"`, because screen readers don't read those.
+
+Each issue gets a `selector` built by `selectorFor()`: it walks up from the
+element, adding `tag:nth-of-type(n)` parts, and stops as soon as the path is
+unique or it reaches an element with a unique `id`.
+
+### Summary table
+
+| id | Name | WCAG | Level | Default severity |
+| --- | --- | --- | --- | --- |
+| `color-contrast` | Color contrast | 1.4.3 | AA | serious |
+| `form-label` | Form field labels | 4.1.2 | A | critical |
+| `heading-structure` | Heading structure | 1.3.1 | A | moderate |
+| `html-lang` | Page language | 3.1.1 | A | serious |
+| `image-alt` | Image text alternatives | 1.1.1 | A | critical |
+| `link-text` | Link text | 2.4.4 | A | moderate |
+
+### `html-lang`: page language (WCAG 3.1.1)
+
+**Why:** screen readers use `lang` to pick the right voice and pronunciation.
+
+**Checks:** `<html>` has a `lang` attribute that isn't blank.
+
+| Finds | Message |
+| --- | --- |
+| `<html>` | `<html> is missing a lang attribute` |
+| `<html lang=" ">` | `<html> has an empty lang attribute` |
+
+**Fix:** `<html lang="en">`.
+
+### `image-alt`: image text alternatives (WCAG 1.1.1)
+
+**Why:** blind users can't see images. `alt` text is read out instead.
+
+**Checks:**
+
+| Element | Problem | Severity |
+| --- | --- | --- |
+| `<img>` with no `alt` and no `aria-label`/`aria-labelledby` | `Image has no alt attribute` | critical |
+| `<img alt="photo">` or `alt="IMG_2041.jpg"` (generic word or file name) | `Alt text "..." is probably not descriptive` | minor |
+| `<input type="image">` with no alt | `Image button has no alt text` | critical |
+| `<area href>` in an image map with no alt | `Image map area has no alt text` | critical |
+| `<svg role="img">` with no `aria-label` and no `<title>` | `SVG image has no accessible name` | critical |
+| other `role="img"` with no name | `Element with role="img" has no accessible name` | critical |
+
+**Allowed:** `alt=""` on an `<img>` means "decoration, skip it". Images with
+`role="presentation"` or `role="none"` are skipped.
+
+### `form-label`: form field labels (WCAG 4.1.2)
+
+**Why:** a screen reader user has to know what each field is for.
+
+**Checks** every visible `input`, `select` and `textarea` (except hidden,
+submit, reset, button and image inputs). A field counts as labelled if it has
+any of:
+
+- a `<label for="id">` or a wrapping `<label>` with real text (text of a
+  `select` inside the label doesn't count)
+- `aria-label`
+- `aria-labelledby` pointing to an element with text
+- `title`
+
+| Problem | Severity | WCAG |
+| --- | --- | --- |
+| `aria-labelledby references a missing element` | critical | 4.1.2 |
+| `Placeholder is used instead of a label` | serious | 3.3.2 |
+| `Form field has no label` | critical | 4.1.2 |
+
+### `heading-structure`: heading structure (WCAG 1.3.1)
+
+**Why:** screen reader users jump between headings to skim a page, like a
+table of contents.
+
+**Checks** visible `h1`–`h6` and `role="heading" aria-level="n"`. A heading
+with another role (like `<h2 role="presentation">`) is ignored.
+
+| Problem | Severity | WCAG / Level |
+| --- | --- | --- |
+| `Page has no level 1 heading` | moderate | 1.3.1 / A |
+| `Page has more than one level 1 heading` | minor | 1.3.1 / A |
+| `Heading level skipped from h2 to h4` (going down more than one) | moderate | 1.3.1 / A |
+| `Heading is empty` | serious | 2.4.6 / AA |
+
+Going back up (h3 → h2) is fine. A heading counts as not empty if it has
+text, `aria-label`, `aria-labelledby` text, or an image with alt text.
+
+### `link-text`: link text (WCAG 2.4.4)
+
+**Why:** screen reader users often list all links on a page. "Click here"
+ten times tells them nothing.
+
+**Checks** `a[href]` and `role="link"` elements (an `<a>` with
+`role="button"` is skipped). It works out the **accessible name** in the same
+order browsers do: `aria-labelledby` → `aria-label` → the text inside
+(including image alt text and SVG titles) → `title`.
+
+| Problem | Severity | WCAG |
+| --- | --- | --- |
+| `Link has no text` (for example an icon with no label) | serious | 4.1.2 |
+| `Link text "Read more" doesn't describe where it goes` | moderate | 2.4.4 |
+
+Vague words: `click here`, `here`, `click`, `read more`, `more`,
+`learn more`, `link`, `this`, `go`, `details`. Case, punctuation and extra
+spaces are ignored, so `"Read  more."` also matches. A vague visible text is
+fine if `aria-label` or `aria-labelledby` gives a full description.
+
+### `color-contrast`: color contrast (WCAG 1.4.3)
+
+**Why:** light gray text on white is hard to read for people with low
+vision, and for everyone in sunlight.
+
+**Required ratio:** 4.5:1 for normal text, 3:1 for large text (24px+, or
+18.66px+ bold).
+
+This is the most complex rule. It works in four steps:
+
+1. **Collect** (in the browser, `collectTextElements`): every visible element
+   with its own text. For each one it records the text color, font size and
+   weight, the combined `opacity` of the element and all its parents, and the
+   background colors of the parents going up until it hits a solid one. A
+   `<canvas>` trick turns any CSS color (`hsl()`, `red`, etc.) into `#rrggbb`
+   or `rgba(...)` so the server only has to understand two formats.
+   Skips: `script`, `style`, `aria-hidden`, disabled controls, invisible
+   text, `font-size: 0`.
+2. **Check** (on the server, `checkCandidate`): starts with white, paints each
+   background layer on top (outermost first), blends the text color (with
+   opacity) over that, and calculates the ratio.
+3. **Describe**: only for the first 50 failing elements, it goes back into the
+   browser to build their selector and HTML snippet. The elements stayed in
+   the browser thanks to `evaluateHandle`, so this is fast.
+4. **Cap**: if more than 50 fail, one extra minor issue says
+   `N more contrast issues were found but not listed`.
+
+| Situation | Result |
+| --- | --- |
+| Ratio below required | `Contrast ratio 2.85:1 is below the required 4.5:1`, serious, with `details` (colors, ratio, required, font info) |
+| Text over a `background-image` | `Text is over a background image, check contrast manually`, minor, `needsReview: true` |
+| Color it can't read, or fully transparent text | skipped |
+
+## 10. Score and grade
+
+Code: `server/src/report.js`.
+
+1. Start at **100**.
+2. Each issue takes off points by severity:
+
+| Severity | Points |
+| --- | --- |
+| critical | 10 |
+| serious | 5 |
+| moderate | 3 |
+| minor | 1 |
+
+3. **One rule can take off at most 25 points.** So 50 contrast issues can't
+   push the score to 0 alone.
+4. Issues with `needsReview: true` take off **0** points, because the tool
+   isn't sure.
+5. The score never goes below 0.
+
+| Score | Grade |
+| --- | --- |
+| 90–100 | A |
+| 80–89 | B |
+| 70–79 | C |
+| 60–69 | D |
+| 0–59 | F |
+
+**Example:** 2 critical image issues (20) + 1 serious contrast issue (5) + 1
+moderate link issue (3) = 28 points off. Score 72, grade C.
+
+**Example with the cap:** 10 critical image issues = 100 points, capped to 25.
+Score 75, grade C.
+
+## 11. Exporting to PDF and CSV
+
+The export routes don't scan again. The client sends back the report it
+already has, and the server turns it into a file.
+
+### `export/validateReport.js`
+
+- `validateReport(body)` checks the body is a report: an object with a
+  non-empty `url`, a `rules` list and a `summary` object. `issues` must be a
+  list (missing becomes `[]`) with at most **1000** items.
+- `exportFilename(report, ext)` builds
+  `accessibility-report-example.com-2026-11-10.csv`. The hostname is cleaned
+  to `a-z 0-9 . -` only, so it can't break the HTTP header. The date is the
+  scan date.
+
+### CSV: `export/toCsv.js`
+
+One row per issue. Columns:
+
+`rule_id, rule_name, wcag_criterion, level, severity, needs_review, message,
+selector, html_snippet, fix, help_url`
+
+Safety and compatibility details:
+
+- Starts with a **UTF-8 BOM** (an invisible marker) so Excel shows accents and
+  non-English letters correctly.
+- Every cell is wrapped in `"quotes"`, and `"` inside becomes `""`.
+- Line breaks inside a cell become spaces.
+- **CSV injection protection:** a cell starting with `=`, `+`, `-` or `@`
+  gets a `'` in front. Otherwise Excel might run a scanned page's text as a
+  formula.
+- Lines end with `\r\n` (the CSV standard).
+
+### PDF: `export/reportHtml.js` + `export/renderPdf.js`
+
+1. `reportHtml(report)` builds a full HTML page: title, URL, date, score and
+   grade, two tables (issues by severity, rules by status), one section per
+   rule, and the issues of failed and review rules. Every value goes through
+   `escapeHtml()`, which turns `<` into `&lt;` and so on. HTML snippets come
+   from other websites, so without this a `<script>` in a snippet could run.
+2. `renderPdf(html)` opens a new context in the shared Chromium with
+   **JavaScript turned off**, **blocks every network request**, loads the
+   HTML, and prints it as an **A4 PDF** with margins and a
+   "Page X of Y" footer. The page also has a Content-Security-Policy that
+   allows nothing except inline styles. The context is always closed.
+
+## 12. Security
+
+| Threat | Protection | Where |
+| --- | --- | --- |
+| **SSRF**: someone scans `http://localhost` or `http://192.168.1.1` to reach private machines through our server | Block localhost and private IP ranges, and also check what the domain resolves to with DNS | `validateUrl.js` |
+| Non-web URLs like `file:///etc/passwd` or `javascript:` | Only `http:` and `https:` allowed | `validateUrl.js` |
+| Other websites calling our API from a visitor's browser | CORS allows only `CLIENT_ORIGIN` | `app.js` |
+| Huge request bodies | 10 KB limit for scan, 2 MB for export, max 1000 issues | `app.js`, `validateReport.js` |
+| Pages that never finish loading | 15 s scan timeout, 5 s network-idle wait | `scanner.js` |
+| Scans leaking cookies to each other | New browser context per scan, always closed | `scanner.js` |
+| A broken rule taking down the scan | Each rule runs in `try/catch`; crash goes to `ruleErrors` | `ruleEngine.js` |
+| Scanned HTML running as code in the PDF | `escapeHtml`, JavaScript off, network blocked, strict CSP | `reportHtml.js`, `renderPdf.js` |
+| Scanned text running as a formula in Excel | `'` prefix on `= + - @` | `toCsv.js` |
+| Weird hostnames breaking the download header | Filename cleaned to safe characters | `validateReport.js` |
+| Leaking server internals | Unknown errors return only `Internal server error` | `app.js` |
+| Scanned HTML running in the React app | React escapes text by default; snippets are shown as text in `<code>` | `IssueItem.jsx` |
+
+## 13. Frontend (client) explained file by file
+
+### How a React app starts
+
+1. The browser loads `client/index.html`. It has an empty
+   `<div id="root"></div>` and loads `src/main.jsx`.
+2. `main.jsx` imports the styles and draws `<App />` into `#root`.
+   `StrictMode` runs extra checks during development.
+3. From then on, React redraws parts of the page whenever **state** changes.
+
+### Component tree
+
+```
+App
+├── ScanForm                 the URL input and Scan button
+├── (live region)            loading text and errors
+├── ReportSummary            score, grade, counts, page info
+│   └── ExportButtons        Download PDF / Download CSV
+└── RuleList                 the list of rules
+    └── RuleItem (×6)        one expandable rule
+        └── IssueItem (×n)   one issue
+```
+
+Data flows **down** through **props** (inputs to a component). Actions flow
+**up** through callback functions, like `onScan`.
+
+### `App.jsx`: the main component
+
+State it keeps:
+
+| State | Meaning |
+| --- | --- |
+| `report` | The report from the server, or `null` |
+| `loading` | `true` while a scan runs |
+| `error` | Error text to show, or `''` |
+
+`scanPage(url)`:
+
+1. Sets loading, clears old error and report.
+2. `fetch('/api/scan', { method: 'POST', body: JSON.stringify({ url }) })`.
+3. If `response.ok`: save the report. Otherwise show `data.error`.
+4. If `fetch` itself fails (server not running): show
+   "Could not reach the server. Make sure it is running and try again."
+5. Sets loading back to false.
+
+It renders the header, the form, a live region for loading/error messages,
+and the report parts once a report exists.
+
+### `ScanForm.jsx`
+
+- Keeps the typed `url` and a validation `error` in state.
+- On submit: trims the text, checks it starts with `http://` or `https://`.
+  If not, it shows "Please enter a URL that starts with http:// or https://"
+  and moves focus back to the input. Otherwise it calls `onScan(url)`.
+- `noValidate` turns off the browser's own popup so the app's accessible
+  message is used instead.
+- The button says "Scanning..." and is disabled while loading.
+- `aria-invalid` and `aria-describedby` connect the error to the input for
+  screen readers.
+
+### `ReportSummary.jsx`
+
+- Shows page title, URL, scan time (in your local time), scan duration.
+- Shows the score, the grade, a count per severity and
+  "N issues in total, M need a manual check."
+- Contains `ExportButtons`.
+- Uses `useRef` + `useEffect` to **move focus to the "Scan report" heading**
+  each time a new report appears (`tabIndex="-1"` lets a heading take focus).
+
+### `ExportButtons.jsx`
+
+- Two buttons: **Download PDF** and **Download CSV**.
+- `download(format)` POSTs the report to `/api/export/<format>`, reads the
+  file as a `blob`, reads the filename from `Content-Disposition`, and
+  `saveFile()` creates a temporary `<a download>` link and clicks it.
+- While working, the button says "Preparing PDF..." and clicks are ignored.
+  It uses `aria-disabled` instead of `disabled` so keyboard focus stays on
+  the button.
+- Errors show as "Export error: ..." in a live region.
+
+### `RuleList.jsx`
+
+Loops over `report.rules`, and for each rule picks the issues with the same
+`ruleId` and passes them to a `RuleItem`.
+
+### `RuleItem.jsx`
+
+- An expandable section. The header is a `<button>` inside an `<h3>` with
+  `aria-expanded`, so screen readers say "expanded" or "collapsed".
+- **Failed and review rules start open. Passed rules start closed.**
+- Header shows name, WCAG number, level, status and issue count.
+- Body shows a "Learn more about this criterion" link to the W3C page (opens
+  in a new tab, with hidden text telling screen reader users that), a message
+  for passed or crashed rules, and the list of issues.
+
+### `IssueItem.jsx`
+
+Shows one issue:
+
+- the message
+- tags: severity (colored), WCAG number, "Check manually" if `needsReview`
+- **How to fix:** the fix text
+- for contrast issues: color swatches for text and background, the ratio and
+  the required ratio (or "unknown (background image)")
+- the CSS selector and the HTML snippet
+
+### `App.css`
+
+All styling. Includes severity and status colors, the score box, the
+expandable rule buttons, the export buttons, and a `.visually-hidden` class
+that hides text on screen but keeps it for screen readers.
+
+### `vite.config.js`
+
+- `server.proxy`: sends `/api` requests to `http://localhost:3001` (or
+  `SERVER_PORT`). This is why the client can call `/api/scan` without the
+  full server address, and why CORS is not a problem in development.
+- `test`: runs tests in `jsdom` (a fake browser in Node), turns on global
+  `test`/`expect`/`vi`, and loads `src/tests/setup.js`.
+
+## 14. Accessibility of the app itself
+
+An accessibility checker should be accessible too. Things done on purpose:
+
+| Feature | Where | Why |
+| --- | --- | --- |
+| `<html lang="en">` | `index.html` | Screen reader language |
+| Real `<label for="url">` | `ScanForm` | Field has a name |
+| `aria-invalid` + `aria-describedby` on error | `ScanForm` | Error is read with the field |
+| Focus moves to the input on error | `ScanForm` | User lands where the fix is |
+| `aria-live="polite"` regions | `App`, `ExportButtons` | Loading and errors are announced |
+| Focus moves to "Scan report" heading | `ReportSummary` | User knows the result arrived |
+| Buttons with `aria-expanded` | `RuleItem` | Open/closed state is announced |
+| One `h1`, then `h2`, `h3` in order | all | Clean heading outline |
+| `aria-hidden` on color swatches and +/− arrows | `IssueItem`, `RuleItem` | Decoration isn't read |
+| "opens in a new tab" hidden text | `RuleItem` | No surprise new tabs |
+| `aria-disabled` instead of `disabled` on export | `ExportButtons` | Keeps keyboard focus |
+
+## 15. How Playwright is used
+
+Playwright is used in **two** places in the app and in the server **tests**.
+It is not used to test the React frontend.
+
+### In the app
+
+| Where | What it does |
+| --- | --- |
+| `browser.js` | `chromium.launch()` starts headless Chromium once |
+| `scanner.js` | `browser.newContext()`, `context.newPage()`, `page.goto(url)`, `page.waitForLoadState('networkidle')`, `page.title()`, `context.close()` |
+| rules | `page.evaluate(fn)` runs a function in the page and returns the result; `page.$eval('html', fn)` runs a function on one element; `page.evaluateHandle(fn)` keeps the result inside the page (used by color-contrast) |
+| `renderPdf.js` | `newContext({ javaScriptEnabled: false })`, `page.route('**/*', r => r.abort())` blocks requests, `page.setContent(html)`, `page.pdf({ format: 'A4', ... })` |
+
+### Key idea: two worlds
+
+Code in a rule file runs in **Node.js** (the server). The function you pass
+to `page.evaluate()` is sent into **the browser** and runs there, where
+`document` and `getComputedStyle` exist. Only plain data (strings, numbers,
+arrays, objects) can travel back. That is why every helper like
+`selectorFor` is copied inside each in-browser function.
+
+### In the tests
+
+Rule tests launch their own Chromium, then use `page.setContent('<html>...')`
+to load a tiny HTML string instead of a real website. This makes tests fast,
+offline and predictable. Example from `image-alt.test.js`:
+
+```js
+beforeAll(async () => {
+  browser = await chromium.launch();
+  page = await browser.newPage();
+}, 30000);
+
+async function check(body) {
+  await page.setContent(`<html lang="en"><body>${body}</body></html>`);
+  const { issues, ruleErrors } = await runRules(page, [imageAlt]);
+  expect(ruleErrors).toEqual([]);
+  return issues;
+}
+
+it('fails an img with no alt', async () => {
+  const issues = await check('<img src="a.png">');
+  expect(issues[0].message).toBe('Image has no alt attribute');
+});
+```
+
+The export tests call `launchBrowser()` from `browser.js` so the PDF route
+has a browser to print with.
+
+## 16. Tests
+
+**Total: 114 tests, all passing** (103 server + 11 client).
+
+Run them:
+
+```bash
+npm test              # everything, from the root
+cd server && npm test # server only
+cd client && npm test # client only
+```
+
+The server tests need Chromium installed (`npx playwright install chromium`).
+
+### What kind of tests are there?
+
+| Kind | What it means | Tools | Files |
+| --- | --- | --- | --- |
+| **Unit tests** | Test one function with plain inputs, no browser | Vitest | `contrast`, `report`, `ruleEngine`, `validateUrl`, `toCsv`, `reportHtml`, `fix-suggestions` |
+| **Rule tests** | Load small HTML into real Chromium and run one rule | Vitest + Playwright | `html-lang`, `image-alt`, `form-label`, `heading-structure`, `link-text`, `color-contrast` |
+| **API tests** | Send real HTTP requests to the Express app | Vitest + supertest / fetch | `app`, `export` |
+| **UI tests** | Render React in a fake browser and click things like a user | Vitest + React Testing Library + jsdom | `App.test.jsx` |
+
+### Server test files (`server/tests/`)
+
+| File | What it checks |
+| --- | --- |
+| `contrast.test.js` | Color parsing (rgb, rgba, hex, transparent, unknown), luminance of black/white, black on white = 21, white on white = 1, #777 on white ≈ 4.48 (fails normal, passes large), blending 50% black on white, large-text thresholds, 3:1 vs 4.5:1 |
+| `report.test.js` | 100/A with no issues, 10/5/3/1 points, 25-point cap per rule, never below 0, needsReview not scored, failed vs review status, crashed = error, rule fix copied to issues, rule info and counts, severity summary, sorting rules and issues, grade letters |
+| `ruleEngine.test.js` | Issue-level severity, wcagCriterion and level override the rule's default; needsReview and details pass through |
+| `validateUrl.test.js` | Accepts public http/https; rejects empty, malformed, other protocols, localhost, private IPs |
+| `fix-suggestions.test.js` | Every rule has a `fix` and a W3C "Understanding" `helpUrl` |
+| `html-lang.test.js` | Passes with lang, fails missing, fails blank |
+| `image-alt.test.js` | No alt fails, `alt=""` allowed, good alt allowed, generic words/file names minor, image button, svg with/without name, aria-hidden and hidden skipped, snippet cut to 200 chars |
+| `form-label.test.js` | `label[for]`, wrapping label, aria-label, aria-labelledby all pass; no label fails; placeholder flagged; missing labelledby id; hidden/submit skipped; select and textarea; option text not counted; invisible fields skipped |
+| `heading-structure.test.js` | h1-h2-h3 passes, no h1, second h1 minor, skipped level, going up allowed, empty heading serious 2.4.6, `role="heading" aria-level="1"` counts, hidden h1 ignored |
+| `link-text.test.js` | Good text passes, "Read more." flagged, case/space ignored, aria-label and aria-labelledby rescue vague text, empty icon link serious 4.1.2, image alt counts, aria-hidden skipped, `role="link"` checked, title used last |
+| `color-contrast.test.js` | Black on white passes, #999 at 16px fails, #777 at 24px passes, semi-transparent parent background blended, background image → review, hidden text skipped, disabled and transparent skipped, cap at 50 + summary issue |
+| `app.test.js` | CORS allows the client origin and refuses others |
+| `export.test.js` | CSV route: content type and filename. PDF route: returns a real PDF. Validation: 400 for non-report bodies (both routes), 413 over 1000 issues, accepts bodies over 10 KB, 413 over 2 MB |
+| `toCsv.test.js` | Quoting and `""`, line breaks to spaces, empty cells for null, `'` before `= + - @`, BOM + header + one row per issue, rule name and help URL filled in |
+| `reportHtml.test.js` | `escapeHtml` covers `& < > " '`; a `<script>` snippet appears as text; title, summary, rules in order and footer note are there |
+| `fixtures/sampleReport.js` | A fake finished report, shared by the export tests |
+
+### Client tests (`client/src/tests/App.test.jsx`)
+
+They replace `fetch` with a fake (`vi.fn`) that returns `mockReport.js`, so
+no server is needed.
+
+| Test | Checks |
+| --- | --- |
+| invalid URL | Shows the validation message and doesn't call `fetch` |
+| successful scan | Shows score 72, "Grade: C", totals and rule names |
+| expand/collapse | Failed rules start open, passed rules start closed |
+| needs review | "Check manually" tag appears |
+| backend error | The server's error message is shown |
+| server down | The friendly "Could not reach the server" message |
+| how to fix | Each issue shows "How to fix:" with the text |
+| help links | Rules link to the W3C page, open in a new tab, with screen reader text |
+| download buttons | Appear only after a scan |
+| Download CSV | Posts the report to `/api/export/csv` and saves the file |
+| export failure | Shows "Export error: ..." |
+
+### How a test reads
+
+```js
+it('takes off at most 25 points per rule', () => {
+  // Arrange: make fake input
+  // Act: call the function
+  // Assert: expect(...).toBe(...)
+});
+```
+
+`describe` groups tests. `it` / `test` is one test. `expect(x).toBe(y)`
+fails the test if `x` isn't `y`. `beforeAll` / `afterAll` run once before and
+after the group (used to start and close the browser).
+
+## 17. How to add a new rule
+
+Example: a rule that checks the page has a `<title>`.
+
+1. Create `server/src/rules/page-title.js`:
+
+   ```js
+   export default {
+     id: 'page-title',
+     name: 'Page title',
+     wcagCriterion: '2.4.2',
+     level: 'A',
+     severity: 'serious',
+     description: 'The page needs a title that describes it',
+     fix: 'Add a <title> inside <head> that describes the page.',
+     helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/page-titled.html',
+
+     async run(page) {
+       const title = await page.title();
+       if (title.trim()) return [];
+       return [{ ruleId: 'page-title', message: 'Page has no title', selector: 'head', htmlSnippet: '<head>' }];
+     },
+   };
+   ```
+
+2. Restart the server. It loads every file in `rules/` automatically. The log
+   now says `7 rule(s) loaded`.
+3. Add `server/tests/page-title.test.js`, copying the pattern from
+   `html-lang.test.js`.
+4. Run `npm test`.
+
+Nothing changes in the frontend: it shows whatever rules the server sends.
+
+## 18. Project history
+
+From `git log`, oldest first:
+
+| Commit | What was added |
+| --- | --- |
+| `da20b81` Initial commit | Empty repository |
+| `60dc834` Set up backend with Express, Playwright and rule engine | Server, browser, scanner, rule engine, `html-lang` rule, URL validation |
+| `b1f72ff` Add image-alt rule and issue-level severity | `image-alt`; issues can now override the rule's severity |
+| `61e4e6c` Add form-label, heading-structure and color-contrast rule and contrast utilities | Three rules + `utils/contrast.js` |
+| `39145fc` / `666b4c2` Add a React client (PR #1) | The whole `client/` folder |
+| `04f46dd` Add fix suggestions and link-text rule | `fix` and `helpUrl` on every rule and issue, `link-text` rule |
+| *(not committed yet)* | PDF and CSV export: `server/src/export/`, the two export routes, `ExportButtons.jsx`, their tests |
+
+## 19. Known limitations
+
+- **Automated checks only cover part of WCAG.** Many criteria (keyboard
+  traps, meaningful alt text, captions) need a human. The PDF says so.
+- **Only 6 rules.** Real tools like axe-core have about 100.
+- **Contrast background guess.** It walks up the parent elements. If text is
+  moved over another element with absolute positioning, the background can
+  be wrong. Opacity is applied to the text color only.
+- **Background images** can't be measured, so those become "Check manually".
+- **One page per scan.** It doesn't crawl a whole site.
+- **No login support.** Pages behind a login show the login page.
+- **15 second limit.** Very slow pages time out.
+- **No database.** Reports aren't saved; refresh the page and it's gone
+  (download a PDF or CSV to keep it).
+
+## 20. Common problems and fixes
+
+| Problem | Cause | Fix |
+| --- | --- | --- |
+| `browserType.launch: Executable doesn't exist` | Chromium not downloaded | `cd server && npx playwright install chromium` |
+| "Could not reach the server" in the app | Server not running, or on another port | Run `npm run dev` from the root; if you changed `PORT`, set `SERVER_PORT` too |
+| `EADDRINUSE: address already in use :::3001` | Something else uses port 3001 | Close it, or set `PORT=3002` in `server/.env` and `SERVER_PORT=3002` for the client |
+| "Local and private addresses are not allowed" | You scanned `localhost` or a LAN address | On purpose (security). Scan a public URL |
+| "Scan timed out after 15s" (504) | Page is very slow | Try again, or try a lighter page |
+| "Failed to load page" (502) | Site is down, blocks bots, or the domain is wrong | Check the URL in a normal browser |
+| CORS error in the browser console | Client runs on a different address than `CLIENT_ORIGIN` | Update `CLIENT_ORIGIN` in `server/.env` and restart the server |
+| Server won't start: `xxx.js: missing fix` | A rule file is missing a required field | Add the field named in the message |

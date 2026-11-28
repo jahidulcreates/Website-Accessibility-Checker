@@ -6,6 +6,7 @@ frontend shows the report with a score, a grade and the issues for each rule.
 
 - `server/` – Express API, see [server/README.md](server/README.md) for the API
 - `client/` – React frontend (Vite)
+- [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) – beginner's guide to the whole project
 
 ## Setup
 
