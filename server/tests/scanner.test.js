@@ -1,7 +1,10 @@
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeBrowser, launchBrowser } from '../src/browser.js';
-import { scanUrl } from '../src/scanner.js';
+import { loadErrorReason, scanUrl } from '../src/scanner.js';
+
+// "Could not connect to the site." with an optional Chromium code before the dot
+const CONNECT_ERROR = expect.stringMatching(/^Could not connect to the site( \(net::ERR_[A-Z_]+\))?\.$/);
 
 // The scanner is called directly, so validateUrl is skipped (test only).
 // Two local servers: "site" plays a public website, "secret" plays a private
@@ -115,19 +118,25 @@ describe('page loading errors', () => {
     await expect(scan('/json')).rejects.toMatchObject({ status: 415 });
   }, 30000);
 
-  it('a closed port gives "Could not connect to the site."', async () => {
+  it('a closed port gives "Could not connect to the site" with the Chromium error code', async () => {
     const closed = await startServer(() => {});
     const url = baseUrl(closed) + '/';
     await new Promise((resolve) => closed.close(resolve));
-    await expect(scanUrl(url)).rejects.toMatchObject({ status: 502, message: 'Could not connect to the site.' });
+    await expect(scanUrl(url)).rejects.toMatchObject({ status: 502, message: CONNECT_ERROR });
   }, 30000);
 
   it('a redirect to a host that does not exist is a connection error, not a private address', async () => {
-    await expect(scan('/redirect-nowhere')).rejects.toMatchObject({
-      status: 502,
-      message: 'Could not connect to the site.',
-    });
+    await expect(scan('/redirect-nowhere')).rejects.toMatchObject({ status: 502, message: CONNECT_ERROR });
   }, 30000);
+
+  it('loadErrorReason keeps only the error code, a timeout or a crash', () => {
+    expect(loadErrorReason(new Error('page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://a.com/\nCall log: ...'))).toBe(
+      'net::ERR_TUNNEL_CONNECTION_FAILED',
+    );
+    expect(loadErrorReason(new Error('page.goto: Timeout 25000ms exceeded.'))).toBe('page load timed out');
+    expect(loadErrorReason(new Error('page.goto: Page crashed'))).toBe('browser page crashed');
+    expect(loadErrorReason(new Error('something else at https://secret.example'))).toBeNull();
+  });
 });
 
 describe('private addresses (SSRF)', () => {

@@ -66,9 +66,10 @@ async function inspectPage(context, url, rules, timeouts) {
   response ??= network.lastMainResponse();
   if (response) checkResponse(response);
   if (loadError) {
-    // the real reason (net::ERR_..., timeout) goes to the server log
+    // the full reason goes to the server log, a short code to the user
     console.warn(`Could not load ${url}: ${loadError.message.split('\n')[0]}`);
-    throw new HttpError(502, 'Could not connect to the site.');
+    const reason = loadErrorReason(loadError);
+    throw new HttpError(502, reason ? `Could not connect to the site (${reason}).` : 'Could not connect to the site.');
   }
 
   // some pages poll forever and never go idle, so this is best effort
@@ -96,6 +97,18 @@ async function inspectPage(context, url, rules, timeouts) {
   }
 
   return { pageTitle, ...report, ruleErrors, scanWarnings };
+}
+
+// A short, safe reason from Playwright's error: the Chromium error code,
+// a timeout or a crash. Nothing else from the message is shown to the user.
+export function loadErrorReason(err) {
+  const message = err?.message || '';
+  const code = message.match(/net::ERR_[A-Z0-9_]+/);
+  if (code) return code[0];
+  if (/Timeout \d+ms exceeded/.test(message)) return 'page load timed out';
+  if (/crash/i.test(message)) return 'browser page crashed';
+  if (/closed/i.test(message)) return 'browser closed';
+  return null;
 }
 
 // Turns a bad main response into a clear error.
