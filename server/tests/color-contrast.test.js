@@ -108,4 +108,15 @@ describe('color-contrast', () => {
       severity: 'minor',
     });
   });
+
+  it('only checks the first maxTextElements text elements when the scanner asks', async () => {
+    await page.setContent(
+      `<html lang="en"><body>${'<p style="color: #000">Fine</p>'.repeat(3)}${'<p style="color: #999">Light</p>'.repeat(5)}</body></html>`,
+    );
+    const { issues } = await runRules(page, [colorContrast], { maxTextElements: 4 });
+
+    // elements 1-3 pass, element 4 fails, elements 5-8 are not checked
+    expect(issues).toHaveLength(1);
+    expect(issues[0].selector).toBe('p:nth-of-type(4)');
+  });
 });

@@ -2,15 +2,25 @@ import { useState } from 'react';
 import ScanForm from './components/ScanForm';
 import ReportSummary from './components/ReportSummary';
 import RuleList from './components/RuleList';
+import ScanWarnings from './components/ScanWarnings';
+
+// a short tip shown under the server's error message, per status code
+const ERROR_HINTS = {
+  415: 'Enter the address of a normal web page, not a file such as a PDF or an image.',
+  502: 'Open the URL in your normal browser to check that the page works.',
+  503: 'Too many scans are running right now. Wait a few seconds and try again.',
+  504: 'The page took too long. Try a lighter page, for example one with less content.',
+};
 
 function App() {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  // null, or { message, hint }
+  const [error, setError] = useState(null);
 
   async function scanPage(url) {
     setLoading(true);
-    setError('');
+    setError(null);
     setReport(null);
 
     try {
@@ -24,11 +34,14 @@ function App() {
       if (response.ok) {
         setReport(data);
       } else {
-        setError(data.error || 'Something went wrong, please try again.');
+        setError({
+          message: data.error || 'Something went wrong, please try again.',
+          hint: ERROR_HINTS[response.status] || '',
+        });
       }
     } catch (err) {
       // fetch fails (or the answer is not JSON) when the server is not running
-      setError('Could not reach the server. Make sure it is running and try again.');
+      setError({ message: 'Could not reach the server. Make sure it is running and try again.', hint: '' });
     }
 
     setLoading(false);
@@ -47,7 +60,13 @@ function App() {
         {/* always on the page so screen readers announce what we put inside */}
         <div aria-live="polite">
           {loading && <p className="message">Scanning page, this can take up to 15 seconds...</p>}
-          {error && <p className="message error">Error: {error}</p>}
+          {error && (
+            <div className="message error">
+              <p>Error: {error.message}</p>
+              {error.hint && <p className="hint">{error.hint}</p>}
+            </div>
+          )}
+          {report && <ScanWarnings warnings={report.scanWarnings} />}
         </div>
 
         {report && (

@@ -19,6 +19,8 @@ cp .env.example .env
 - `PORT`: the server port (default 3001)
 - `CLIENT_ORIGIN`: the frontend address, the only origin allowed to call the
   API from a browser (default http://localhost:5173)
+- `MAX_CONCURRENT_SCANS`: scans that may run at once (default 3)
+- `MAX_CONCURRENT_PDFS`: PDF exports that may run at once (default 2)
 
 ## Running
 
@@ -39,7 +41,11 @@ curl -X POST http://localhost:3001/api/scan \
 
 ```bash
 npm test
+npm run self-audit             # checks our own UI with our rules and axe-core
+npm run self-audit -- --build  # same, but rebuilds the client first
 ```
+
+The self-audit writes `comparison/results/self-audit.md`.
 
 ## API
 
@@ -108,7 +114,8 @@ npm test
       }
     }
   ],
-  "ruleErrors": []
+  "ruleErrors": [],
+  "scanWarnings": []
 }
 ```
 
@@ -126,6 +133,7 @@ npm test
 | `rules` | One entry for every rule that was run, sorted failed, review, error, passed |
 | `issues` | Every problem found, sorted critical, serious, moderate, minor |
 | `ruleErrors` | Rules that crashed: `{ ruleId, message }` |
+| `scanWarnings` | Notes about the scan, always a list (empty when all went normally), see below |
 
 ### Rules
 
@@ -168,6 +176,21 @@ Optional fields:
   `ratio`, `required`, `fontSize`, `fontWeight` and `isLargeText` here.
   For text over a background image, `background` and `ratio` are `null`.
 
+### Scan warnings
+
+The report is valid but less complete than usual:
+
+- `{ "type": "large-page", "elementCount": 26874, "textElementLimit": 3000 }`:
+  the page has over 15,000 elements, so color-contrast only checked the
+  first 3,000 text elements.
+- `{ "type": "blocked-requests", "count": 2 }`: the page tried to load
+  something from a private, loopback or link-local address (directly or
+  through a redirect), or used a protocol other than http, https, data or
+  blob. Those requests were blocked.
+
+Images, fonts and media are never downloaded during a scan (the elements
+stay in the page). Those aren't counted as blocked requests.
+
 ### Score
 
 The score starts at 100. Each issue takes off points by its severity:
@@ -179,9 +202,20 @@ own. Issues with `needsReview` don't count. The score never goes below 0.
 
 Errors come back as `{ "error": "..." }` with status:
 
-- 400: missing or invalid URL, or invalid JSON
+- 400: missing or invalid URL, a private address, a domain that doesn't
+  resolve, invalid JSON, or "The page redirected to a private address, which
+  is not allowed."
 - 413: the request body is over 10 KB
-- 502: the page failed to load
+- 415: "This URL is not a web page (<content type>). Only HTML pages can be
+  scanned." (PDF, image, JSON...)
+- 422: "This page is too large to scan (over 60,000 elements)."
+- 502: the site answered with an error or couldn't be reached:
+  - 403/429: "The site blocked our scanner (HTTP 403). Some sites don't allow automated visits."
+  - 404: "The page was not found (HTTP 404). Check the URL."
+  - other 4xx/5xx: "The site returned an error (HTTP <code>)."
+  - no response: "Could not connect to the site."
+- 503: "The server is busy, try again in a moment." (more than
+  `MAX_CONCURRENT_SCANS` scans, default 3, and no slot freed up in 10 s)
 - 504: the scan took over 15 seconds
 - 500: something else went wrong on the server
 
@@ -237,6 +271,8 @@ Export errors come back as `{ "error": "..." }` with status:
 - 400: invalid JSON, or the body is not a report (missing `url`, `rules` or
   `summary`, or `issues` is not an array)
 - 413: the body is over 2 MB, or the report has more than 1000 issues
+- 503: PDF only, more than `MAX_CONCURRENT_PDFS` (default 2) and no slot
+  freed up in 10 s
 - 500: the PDF could not be created
 
 ## Adding a rule

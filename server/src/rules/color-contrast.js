@@ -26,11 +26,14 @@ export default {
   fix: 'Make the text color darker or the background lighter (or the other way around) until the contrast reaches the required ratio.',
   helpUrl: 'https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html',
 
-  async run(page) {
+  // options.maxTextElements: on very large pages the scanner only lets us
+  // check the first N text elements, to keep the scan under the time limit
+  async run(page, options = {}) {
     // Step 1: get the colors and font info for all text elements in one call.
     // We use evaluateHandle so the list of elements stays in the page, and later
     // we only build selectors for the elements that actually fail.
-    const handle = await page.evaluateHandle(collectTextElements);
+    const limit = options.maxTextElements ?? null;
+    const handle = await page.evaluateHandle(collectTextElements, limit);
     const candidates = await handle.evaluate((result) => result.data);
 
     // Step 2: check each element with the contrast functions
@@ -155,7 +158,8 @@ function checkCandidate(candidate) {
 }
 
 // This function runs inside the browser, so every helper has to be inside it.
-function collectTextElements() {
+// limit: stop after this many text elements (null = no limit)
+function collectTextElements(limit) {
   const elements = [];
   const data = [];
 
@@ -183,6 +187,7 @@ function collectTextElements() {
 
   const allElements = document.body.querySelectorAll('*');
   for (const el of allElements) {
+    if (limit !== null && data.length >= limit) break;
     if (!hasOwnText(el)) continue;
 
     // skip text that is not really shown or doesn't need to pass

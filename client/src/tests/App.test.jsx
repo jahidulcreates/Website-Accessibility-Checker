@@ -2,11 +2,12 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
 import mockReport from './mockReport';
 
-// makes fetch return the given status and json body
-function mockFetch(ok, body) {
+// makes fetch return the given result and json body
+function mockFetch(ok, body, status = ok ? 200 : 500) {
   globalThis.fetch = vi.fn(() =>
     Promise.resolve({
       ok: ok,
+      status: status,
       json: () => Promise.resolve(body),
     }),
   );
@@ -169,4 +170,67 @@ test('export failure shows an error message', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Download PDF' }));
 
   expect(await screen.findByText(/Report has 1001 issues, the export limit is 1000/)).toBeInTheDocument();
+});
+
+test('a 415 shows the server message and a hint to use a normal web page', async () => {
+  mockFetch(false, { error: 'This URL is not a web page (application/pdf). Only HTML pages can be scanned.' }, 415);
+  render(<App />);
+
+  scan('https://example.com/file.pdf');
+
+  expect(
+    await screen.findByText('Error: This URL is not a web page (application/pdf). Only HTML pages can be scanned.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Enter the address of a normal web page, not a file such as a PDF or an image.'),
+  ).toBeInTheDocument();
+});
+
+test('a 503 shows the server message and a hint to wait', async () => {
+  mockFetch(false, { error: 'The server is busy, try again in a moment.' }, 503);
+  render(<App />);
+
+  scan('https://example.com');
+
+  expect(await screen.findByText('Error: The server is busy, try again in a moment.')).toBeInTheDocument();
+  expect(screen.getByText('Too many scans are running right now. Wait a few seconds and try again.')).toBeInTheDocument();
+});
+
+test('errors and hints are inside the live region', async () => {
+  mockFetch(false, { error: 'Scan timed out after 15s' }, 504);
+  const { container } = render(<App />);
+
+  scan('https://example.com');
+
+  const hint = await screen.findByText(/Try a lighter page/);
+  expect(container.querySelector('[aria-live="polite"]')).toContainElement(hint);
+});
+
+test('scan warnings are shown in plain words in the live region', async () => {
+  mockFetch(true, {
+    ...mockReport,
+    scanWarnings: [
+      { type: 'large-page', elementCount: 20012, textElementLimit: 3000 },
+      { type: 'blocked-requests', count: 2 },
+    ],
+  });
+  const { container } = render(<App />);
+
+  scan('https://example.com');
+
+  const largePage = await screen.findByText(
+    'This page is large, so only the first 3,000 text elements were checked for contrast.',
+  );
+  expect(screen.getByText('2 requests to private addresses were blocked during the scan.')).toBeInTheDocument();
+  expect(container.querySelector('[aria-live="polite"]')).toContainElement(largePage);
+});
+
+test('no warning box when the report has no warnings', async () => {
+  mockFetch(true, { ...mockReport, scanWarnings: [] });
+  render(<App />);
+
+  scan('https://example.com');
+
+  await screen.findByText('Grade: C');
+  expect(screen.queryByText('Note about this scan:')).not.toBeInTheDocument();
 });

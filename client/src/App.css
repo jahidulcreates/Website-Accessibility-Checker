@@ -122,6 +122,31 @@ button {
   background-color: #fdecec;
 }
 
+.message p {
+  margin: 0;
+}
+
+.message .hint {
+  margin-top: 6px;
+  color: #1b1f24;
+}
+
+/* scan warnings: something the user should know, but the report is still valid */
+.message.warning {
+  color: #1b1f24;
+  border-color: #713f12;
+  background-color: #fef3c7;
+}
+
+.warning-title {
+  font-weight: bold;
+}
+
+.message.warning ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
 /* ---------- report ---------- */
 
 .card {
@@ -313,7 +338,11 @@ button {
   margin-top: 0;
 }
 
+/* at least 24px tall so it is easy to hit (WCAG 2.5.8 Target Size) */
 .help-link a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
   color: #1d4ed8;
 }
 

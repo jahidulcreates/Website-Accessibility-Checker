@@ -11,7 +11,8 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "self-audit": "node comparison/self-audit.js"
   },
   "dependencies": {
     "cors": "^2.8.6",
@@ -20,6 +21,7 @@
     "playwright": "^1.65.0"
   },
   "devDependencies": {
+    "axe-core": "^4.10.2",
     "supertest": "^7.3.2",
     "vitest": "^4.1.12"
   }

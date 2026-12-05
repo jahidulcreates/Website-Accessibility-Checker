@@ -31,14 +31,15 @@ export function getRules() {
   return rulesPromise;
 }
 
-export async function runRules(page, rules) {
+// options are passed to every rule, e.g. { maxTextElements } for large pages
+export async function runRules(page, rules, options = {}) {
   const issues = [];
   const ruleErrors = [];
 
   for (const rule of rules) {
     const { id, wcagCriterion, level, severity } = rule;
     try {
-      const found = await rule.run(page);
+      const found = await rule.run(page, options);
       issues.push(
         ...found.map((issue) => ({
           ...issue,

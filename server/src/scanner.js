@@ -1,10 +1,22 @@
-import { getBrowser } from './browser.js';
+import { getBrowser, getNetworkGuard } from './browser.js';
 import { HttpError } from './errors.js';
 import { buildReport } from './report.js';
 import { getRules, runRules } from './ruleEngine.js';
 
 const SCAN_TIMEOUT = 15000;
 const IDLE_TIMEOUT = 5000;
+
+// heavy pages: over LARGE_PAGE we still scan but check less contrast,
+// over MAX_PAGE we refuse
+export const LARGE_PAGE_ELEMENTS = 15000;
+export const MAX_PAGE_ELEMENTS = 60000;
+export const LARGE_PAGE_TEXT_LIMIT = 3000;
+
+const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'data:', 'blob:']);
+// Not needed by any rule. Blocking images doesn't remove the <img> elements,
+// so image-alt still works, the files just aren't downloaded.
+const BLOCKED_RESOURCE_TYPES = new Set(['image', 'media', 'font']);
+const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 
 export async function scanUrl(url) {
   const start = Date.now();
@@ -35,18 +47,155 @@ function withTimeout(promise, ms) {
 
 async function inspectPage(context, url, rules) {
   const page = await context.newPage();
+  const network = await guardRequests(context, page);
 
+  let response = null;
+  let loadError = null;
   try {
-    await page.goto(url, { waitUntil: 'load' });
+    response = await page.goto(url, { waitUntil: 'load' });
   } catch (err) {
-    throw new HttpError(502, `Failed to load page: ${err.message.split('\n')[0]}`);
+    loadError = err;
   }
+
+  // checked first, so a blocked redirect isn't reported as a network error
+  if (await network.mainPageWasBlocked()) {
+    throw new HttpError(400, 'The page redirected to a private address, which is not allowed.');
+  }
+
+  // goto throws for downloads (like a PDF) but the response event still fired
+  response ??= network.lastMainResponse();
+  if (response) checkResponse(response);
+  if (loadError) throw new HttpError(502, 'Could not connect to the site.');
 
   // some pages poll forever and never go idle, so this is best effort
   await page.waitForLoadState('networkidle', { timeout: IDLE_TIMEOUT }).catch(() => {});
 
+  const scanWarnings = [];
+  const ruleOptions = {};
+
+  const elementCount = await page.evaluate(() => document.getElementsByTagName('*').length);
+  if (elementCount > MAX_PAGE_ELEMENTS) {
+    throw new HttpError(422, 'This page is too large to scan (over 60,000 elements).');
+  }
+  if (elementCount > LARGE_PAGE_ELEMENTS) {
+    ruleOptions.maxTextElements = LARGE_PAGE_TEXT_LIMIT;
+    scanWarnings.push({ type: 'large-page', elementCount, textElementLimit: LARGE_PAGE_TEXT_LIMIT });
+  }
+
   const pageTitle = await page.title();
-  const { issues, ruleErrors } = await runRules(page, rules);
+  const { issues, ruleErrors } = await runRules(page, rules, ruleOptions);
   const report = buildReport(rules, issues, ruleErrors);
-  return { pageTitle, ...report, ruleErrors };
+
+  const blockedCount = await network.blockedCount();
+  if (blockedCount > 0) {
+    scanWarnings.push({ type: 'blocked-requests', count: blockedCount });
+  }
+
+  return { pageTitle, ...report, ruleErrors, scanWarnings };
+}
+
+// Turns a bad main response into a clear error.
+function checkResponse(response) {
+  const status = response.status();
+  if (status === 403 || status === 429) {
+    throw new HttpError(502, `The site blocked our scanner (HTTP ${status}). Some sites don't allow automated visits.`);
+  }
+  if (status === 404) {
+    throw new HttpError(502, 'The page was not found (HTTP 404). Check the URL.');
+  }
+  if (status >= 400) {
+    throw new HttpError(502, `The site returned an error (HTTP ${status}).`);
+  }
+
+  // no content type: the browser guesses, and it loaded fine, so allow it
+  const type = (response.headers()['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (type && !HTML_TYPES.has(type)) {
+    throw new HttpError(415, `This URL is not a web page (${type}). Only HTML pages can be scanned.`);
+  }
+}
+
+function isMainFrameNavigation(request, page) {
+  try {
+    return request.isNavigationRequest() && request.frame() === page.mainFrame();
+  } catch {
+    // requests from service workers have no frame
+    return false;
+  }
+}
+
+// Checks every request of the scan.
+// context.route sees each request once, but not the redirects that follow it.
+// Those are stopped by the network guard (the proxy in networkGuard.js);
+// here we only count them and spot a main page that was redirected.
+async function guardRequests(context, page) {
+  const guard = getNetworkGuard();
+  const hostCache = new Map();
+  const mainPageUrls = [];
+  const redirectChecks = [];
+  let blocked = 0;
+  let mainResponse = null;
+
+  // one DNS lookup per host and port per scan
+  function isAllowed(url) {
+    const key = url.protocol + '//' + url.host;
+    if (!hostCache.has(key)) hostCache.set(key, guard.isAllowedUrl(url.href));
+    return hostCache.get(key);
+  }
+
+  async function decide(request) {
+    let url;
+    try {
+      url = new URL(request.url());
+    } catch {
+      return 'block';
+    }
+    if (!ALLOWED_PROTOCOLS.has(url.protocol)) return 'block';
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && !(await isAllowed(url))) return 'block';
+    if (BLOCKED_RESOURCE_TYPES.has(request.resourceType())) return 'skip';
+    return 'allow';
+  }
+
+  await context.route('**/*', async (route) => {
+    try {
+      const decision = await decide(route.request());
+      if (decision === 'block') blocked++;
+      if (decision === 'allow') await route.continue();
+      else await route.abort('blockedbyclient');
+    } catch {
+      // the scan finished or timed out while this request was waiting
+    }
+  });
+
+  page.on('request', (request) => {
+    if (isMainFrameNavigation(request, page)) mainPageUrls.push(request.url());
+
+    // a redirect: the guard has already decided, count it if it was blocked
+    if (request.redirectedFrom() && !isMainFrameNavigation(request, page)) {
+      redirectChecks.push(
+        isAllowed(new URL(request.url())).then((ok) => {
+          if (!ok) blocked++;
+        }),
+      );
+    }
+  });
+
+  page.on('response', (response) => {
+    const status = response.status();
+    if (status >= 300 && status < 400) return;
+    if (isMainFrameNavigation(response.request(), page)) mainResponse = response;
+  });
+
+  return {
+    async mainPageWasBlocked() {
+      for (const pageUrl of mainPageUrls) {
+        if (!(await isAllowed(new URL(pageUrl)))) return true;
+      }
+      return false;
+    },
+    lastMainResponse: () => mainResponse,
+    async blockedCount() {
+      await Promise.all(redirectChecks);
+      return blocked;
+    },
+  };
 }

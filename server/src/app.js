@@ -5,6 +5,7 @@ import { renderPdf } from './export/renderPdf.js';
 import { reportHtml } from './export/reportHtml.js';
 import { reportToCsv } from './export/toCsv.js';
 import { exportFilename, validateReport } from './export/validateReport.js';
+import { getPdfLimiter, getScanLimiter } from './limits.js';
 import { scanUrl } from './scanner.js';
 import { assertPublicHost, validateUrl } from './validateUrl.js';
 
@@ -32,7 +33,8 @@ export function createApp() {
   app.post('/api/scan', async (req, res) => {
     const url = validateUrl(req.body?.url);
     await assertPublicHost(url);
-    res.json(await scanUrl(url.href));
+    // at most MAX_CONCURRENT_SCANS at once, extra ones wait or get a 503
+    res.json(await getScanLimiter().run(() => scanUrl(url.href)));
   });
 
   app.post('/api/export/csv', (req, res) => {
@@ -46,7 +48,7 @@ export function createApp() {
 
   app.post('/api/export/pdf', async (req, res) => {
     const report = validateReport(req.body);
-    const pdf = await renderPdf(reportHtml(report));
+    const pdf = await getPdfLimiter().run(() => renderPdf(reportHtml(report)));
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="${exportFilename(report, 'pdf')}"`,

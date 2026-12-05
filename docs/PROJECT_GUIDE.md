@@ -139,13 +139,19 @@ Website-Accessibility-Checker/
 │
 ├── server/                 BACKEND
 │   ├── package.json        server dependencies and scripts
-│   ├── .env.example        copy to .env, holds PORT and CLIENT_ORIGIN
+│   ├── .env.example        copy to .env: PORT, CLIENT_ORIGIN, concurrency limits
 │   ├── README.md           API reference
+│   ├── comparison/
+│   │   ├── self-audit.js   checks our own UI with our rules and axe-core
+│   │   └── results/
+│   │       └── self-audit.md   the latest self-audit report
 │   ├── src/
 │   │   ├── index.js        starts the browser and the server
 │   │   ├── app.js          Express app: middleware + all routes
 │   │   ├── browser.js      starts/stops the shared Chromium
-│   │   ├── scanner.js      opens a page, runs rules, adds timing
+│   │   ├── networkGuard.js proxy that blocks requests to private addresses
+│   │   ├── limits.js       at most N scans / PDFs at once (semaphore)
+│   │   ├── scanner.js      opens a page, checks the response, runs rules
 │   │   ├── ruleEngine.js   loads rule files, runs them safely
 │   │   ├── report.js       score, grade, status, sorting
 │   │   ├── validateUrl.js  blocks bad and private URLs
@@ -164,7 +170,7 @@ Website-Accessibility-Checker/
 │   │       ├── toCsv.js           report -> CSV text
 │   │       ├── reportHtml.js      report -> printable HTML
 │   │       └── renderPdf.js       HTML -> PDF with Playwright
-│   └── tests/              15 test files, 103 tests
+│   └── tests/              18 test files, 125 tests
 │       └── fixtures/sampleReport.js   fake report for export tests
 │
 └── client/                 FRONTEND
@@ -181,9 +187,10 @@ Website-Accessibility-Checker/
         │   ├── ExportButtons.jsx
         │   ├── RuleList.jsx
         │   ├── RuleItem.jsx
-        │   └── IssueItem.jsx
+        │   ├── IssueItem.jsx
+        │   └── ScanWarnings.jsx
         └── tests/
-            ├── App.test.jsx   11 UI tests
+            ├── App.test.jsx   16 UI tests
             ├── mockReport.js  fake report so tests don't need the server
             └── setup.js       adds extra matchers like toBeInTheDocument
 ```
@@ -223,6 +230,8 @@ This starts both programs with `concurrently`:
 | --- | --- | --- |
 | `PORT` | `3001` | Port the server listens on |
 | `CLIENT_ORIGIN` | `http://localhost:5173` | The only website allowed to call the API from a browser (CORS) |
+| `MAX_CONCURRENT_SCANS` | `3` | Scans that may run at the same time. Extra ones wait up to 10 s, then get 503 |
+| `MAX_CONCURRENT_PDFS` | `2` | PDF exports that may run at the same time. Same waiting rule |
 
 If you change `PORT`, start the client with `SERVER_PORT` set to the same
 number so the Vite proxy points to it.
@@ -237,6 +246,7 @@ number so the Vite proxy points to it.
 | server | `npm run dev` | `node --watch src/index.js`, restarts on file change |
 | server | `npm start` | Starts the server once |
 | server | `npm test` | `vitest run` |
+| server | `npm run self-audit` | Checks our own UI, see [section 14](#14-accessibility-of-the-app-itself). Add `-- --build` to rebuild the client first |
 | client | `npm run dev` | Vite dev server on port 5173 |
 | client | `npm run build` | Builds the production files into `client/dist` |
 | client | `npm run preview` | Serves the built files |
@@ -260,24 +270,35 @@ Follow one scan from start to end. File names are in brackets.
    - Is it a real URL with http or https?
    - Is it `localhost` or a private IP like `192.168.1.1`? Then reject.
    - Look up the domain name (DNS). Does it point to a private IP? Then reject.
-6. **The scan starts** (`scanner.js`):
-   - A fresh, clean browser context is opened in the shared Chromium.
+6. **It waits for a free slot** (`limits.js`). At most 3 scans run at once.
+   If none frees up within 10 seconds: error 503.
+7. **The scan starts** (`scanner.js`):
+   - A fresh, clean browser context is opened in the shared Chromium. Every
+     request goes through the network guard, and images, fonts and media
+     aren't downloaded.
    - The page is loaded and we wait for the `load` event.
+   - If the site answered with an error (403, 404, 500...), sent something
+     that isn't HTML (a PDF, an image), or redirected to a private address,
+     the scan stops with a clear error.
    - We wait up to 5 more seconds for the network to go quiet.
+   - The elements are counted. Very large pages are refused (422), large
+     ones get a lighter contrast check and a warning.
    - The page title is read.
    - The whole scan has a 15 second limit. After that: error 504.
-7. **The rules run** (`ruleEngine.js`). Each of the 6 rules looks at the page
+8. **The rules run** (`ruleEngine.js`). Each of the 6 rules looks at the page
    and returns a list of issues. If one rule crashes, the others still run
    and the crash is recorded in `ruleErrors`.
-8. **The report is built** (`report.js`): fix advice is added to every issue,
+9. **The report is built** (`report.js`): fix advice is added to every issue,
    each rule gets a status, the score and grade are calculated, rules and
-   issues are sorted.
-9. **The browser context is closed** so nothing leaks between scans.
-10. **The server sends back the report as JSON.**
-11. **The client shows it** (`ReportSummary.jsx`, `RuleList.jsx`,
-    `RuleItem.jsx`, `IssueItem.jsx`). Focus moves to the "Scan report"
-    heading so keyboard and screen reader users land on the result.
-12. **Optional: you click Download PDF or CSV** (`ExportButtons.jsx`). The
+   issues are sorted. Warnings about the scan go in `scanWarnings`.
+10. **The browser context is closed** so nothing leaks between scans.
+11. **The server sends back the report as JSON.**
+12. **The client shows it** (`ScanWarnings.jsx`, `ReportSummary.jsx`,
+    `RuleList.jsx`, `RuleItem.jsx`, `IssueItem.jsx`). Focus moves to the
+    "Scan report" heading so keyboard and screen reader users land on the
+    result. If something went wrong, it shows the server's message and a
+    short hint instead.
+13. **Optional: you click Download PDF or CSV** (`ExportButtons.jsx`). The
     client sends the report back to `/api/export/pdf` or `/api/export/csv`,
     gets a file, and the browser saves it. The page is not scanned again.
 
@@ -311,7 +332,9 @@ What it sets up, in order:
 2. **JSON body parsers**:
    - `/api/export/*` accepts up to **2 MB** (a full report is big).
    - everything else accepts up to **10 KB** (a scan only sends a URL).
-3. **The routes** (see [section 8](#8-api-routes)).
+3. **The routes** (see [section 8](#8-api-routes)). The scan route checks the
+   URL, then runs `scanUrl` inside the scan limiter. The PDF route runs
+   `renderPdf` inside the PDF limiter (see `limits.js` below).
 4. **A 404 handler** for unknown URLs: `{ "error": "Not found" }`.
 5. **The error handler** (`errorHandler`), which turns any thrown error into
    a JSON response:
@@ -338,9 +361,42 @@ throw it, and the error handler sends that status and message to the client.
 Starting Chromium takes about a second, so the server starts it **once** and
 reuses it for every scan and every PDF.
 
-- `launchBrowser()` starts it
+- `launchBrowser()` starts the network guard (below), then Chromium with the
+  guard as its proxy
 - `getBrowser()` returns it (throws if it was never started)
-- `closeBrowser()` closes it
+- `getNetworkGuard()` returns the guard, the scanner uses it to explain
+  blocked redirects
+- `closeBrowser()` closes both
+
+### `src/networkGuard.js`: blocking private addresses during a scan
+
+`validateUrl.js` only checks the URL you typed. After that, the page itself
+can still send the browser somewhere private: a redirect to
+`http://127.0.0.1`, or an image, script or `fetch()` call to `192.168.1.1`.
+Playwright's `page.route` can't stop this, because it never sees redirects.
+
+So the server runs a small HTTP proxy on `127.0.0.1` (random port), and
+Chromium sends **every** request through it:
+
+- plain `http://` requests arrive as a full URL, and the guard forwards them
+- `https://` and websockets arrive as `CONNECT host:port`, and the guard opens
+  a tunnel (it never sees or changes the encrypted data)
+
+For each one it looks up the host with DNS. If any address is private (same
+ranges as `isPrivateIp`), it answers `403` and nothing is sent. Otherwise it
+connects to **the address it just checked**. That stops DNS rebinding: a
+domain that answers with a public IP for our check and `127.0.0.1` a moment
+later for the browser.
+
+If the name can't be looked up, or the site refuses the connection, the guard
+just closes the connection. The browser then sees a normal connection error,
+so the user gets "Could not connect to the site." and not a fake error page.
+
+WebRTC can open UDP connections that skip a proxy, so Chromium is started
+with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`.
+
+`isAllowedUrl(url)` runs the same check without connecting. The scanner uses
+it to explain errors and to count blocked requests.
 
 Each scan opens its own **browser context**: like a fresh incognito window
 with no cookies or history from other scans.
@@ -356,12 +412,63 @@ with no cookies or history from other scans.
 4. Returns `url`, `scannedAt`, `durationMs` plus the report.
 5. Always closes the context in `finally`, even after an error or timeout.
 
-`inspectPage`:
+`inspectPage`, step by step:
 
-- `page.goto(url, { waitUntil: 'load' })`. If this fails → `HttpError(502)`.
-- `waitForLoadState('networkidle', { timeout: 5000 })`. Best effort: some
-  pages keep making requests forever, so the error is ignored.
-- Reads `page.title()`, runs the rules, builds the report.
+1. **Guard the requests** (`guardRequests`). `context.route('**/*')` sees every
+   request the page starts:
+   - protocol not `http`, `https`, `data` or `blob` → aborted and counted
+   - host is private (checked with the guard, one DNS lookup per host per
+     scan, cached in a `Map`) → aborted and counted
+   - resource type `image`, `media` or `font` → aborted, not counted. No rule
+     needs the files. The `<img>` elements stay in the page, so `image-alt`
+     still works, and the scan is faster and uses less memory.
+   - anything else → continues
+
+   `context.route` never sees redirects, so it can't stop a redirect to a
+   private address. The network guard does that. The scanner only counts
+   those blocked redirects, by checking every request that has
+   `redirectedFrom()`.
+2. **Load the page**: `page.goto(url, { waitUntil: 'load' })`.
+3. **Check where the page ended up.** If the page itself was redirected to a
+   blocked address → 400. This runs first, so the user doesn't get a network
+   error or a scan of the guard's "Blocked" page.
+4. **Check the response** (`checkResponse`): status 403/429, 404, other 4xx/5xx
+   and a non-HTML content type each give a clear error. A PDF makes `goto`
+   throw ("Download is starting"), so the scanner uses the main response
+   it saw in the `response` event instead.
+5. If `goto` failed with no response at all → 502 "Could not connect to the
+   site."
+6. `waitForLoadState('networkidle', { timeout: 5000 })`. Best effort: some
+   pages keep making requests forever, so the error is ignored.
+7. **Count the elements** with `document.getElementsByTagName('*').length`:
+   - over **60,000** → 422, the page is too large
+   - over **15,000** → still scanned, but `color-contrast` only checks the
+     first **3,000** text elements, and a `large-page` warning is added
+8. Reads `page.title()`, runs the rules (with `{ maxTextElements }` for large
+   pages), builds the report.
+9. Adds a `blocked-requests` warning with the count, if anything was blocked.
+
+All errors use the existing `{ "error": "..." }` format. The full list is in
+[Scan errors](#scan-errors).
+
+### `src/limits.js`: how many scans run at once
+
+Every scan holds a Chromium context, and every PDF prints a page. Too many at
+once would make all of them slow and could use up the server's memory.
+
+`createLimiter(max, waitMs)` is a tiny semaphore (no library):
+
+- up to `max` tasks run at the same time
+- extra tasks wait in line, in order
+- a task that waited `waitMs` (10 seconds) without getting a slot is rejected
+  with **503 "The server is busy, try again in a moment."**
+- a finished or crashed task hands its slot straight to the next one
+
+`getScanLimiter()` (default 3) and `getPdfLimiter()` (default 2) read
+`MAX_CONCURRENT_SCANS` and `MAX_CONCURRENT_PDFS` from `.env` the first time
+they're used. `app.js` wraps `scanUrl` and `renderPdf` in them. URL checks
+happen **before** waiting, so a bad URL is rejected straight away, and the
+15-second scan timeout starts only once the scan has a slot.
 
 ### `src/ruleEngine.js`: loading and running rules
 
@@ -371,7 +478,10 @@ with no cookies or history from other scans.
   `level` of `A` or `AA`, a valid `severity` and a `run` function. If not,
   the server refuses to start and tells you which file is wrong.
 - `getRules()` loads the rules once and remembers them (caching).
-- `runRules(page, rules)` runs each rule one after another. For each issue
+- `runRules(page, rules, options)` runs each rule one after another and
+  passes `options` to every `run(page, options)`. Today the only option is
+  `maxTextElements`, which the scanner sets on large pages and only
+  `color-contrast` reads; other rules ignore it. For each issue
   it fills in `ruleId`, and uses the rule's `wcagCriterion`, `level` and
   `severity` **unless the issue set its own**. A rule that throws is caught
   and added to `ruleErrors`; the scan carries on.
@@ -495,7 +605,8 @@ Response (shortened):
       "details": { "foreground": "#999999", "background": "#ffffff", "ratio": 2.85, "required": 4.5 }
     }
   ],
-  "ruleErrors": []
+  "ruleErrors": [],
+  "scanWarnings": []
 }
 ```
 
@@ -513,6 +624,27 @@ Response (shortened):
 | `rules` | One entry per rule that ran |
 | `issues` | Every problem found |
 | `ruleErrors` | Rules that crashed: `{ ruleId, message }` |
+| `scanWarnings` | Things you should know about the scan. Always a list, empty when all went normally. See below |
+
+#### Scan warnings
+
+The report is still valid, but it is less complete than usual. The client
+turns each warning into a sentence above the report.
+
+| `type` | Other fields | When | Shown as |
+| --- | --- | --- | --- |
+| `large-page` | `elementCount`, `textElementLimit` (3000) | The page has more than 15,000 elements. Only the first 3,000 text elements were checked for contrast | "This page is large, so only the first 3,000 text elements were checked for contrast." |
+| `blocked-requests` | `count` | The page tried to load something from a private, loopback or link-local address (or with an odd protocol), and it was blocked | "N requests to private addresses were blocked during the scan." |
+
+```json
+"scanWarnings": [
+  { "type": "large-page", "elementCount": 26874, "textElementLimit": 3000 },
+  { "type": "blocked-requests", "count": 2 }
+]
+```
+
+Blocked images, fonts and media are **not** counted: they're skipped on
+purpose for speed, on every scan.
 
 #### Issue fields
 
@@ -532,13 +664,23 @@ Response (shortened):
 
 All errors look like `{ "error": "message" }`.
 
-| Status | When |
-| --- | --- |
-| 400 | No URL, invalid URL, not http/https, localhost/private address, domain can't be found, or broken JSON |
-| 413 | Body bigger than 10 KB |
-| 502 | The page failed to load |
-| 504 | The scan took more than 15 seconds |
-| 500 | Something else broke on the server |
+| Status | Message | When |
+| --- | --- | --- |
+| 400 | `url is required`, `Invalid URL`, `Only http and https URLs are supported` | The URL itself is wrong |
+| 400 | `Local and private addresses are not allowed` | The URL, or what its domain resolves to, is private |
+| 400 | `Could not resolve <host>` | The domain doesn't exist |
+| 400 | `The page redirected to a private address, which is not allowed.` | The page itself ended up on a private address after a redirect |
+| 400 | `Invalid JSON body` | Broken JSON |
+| 413 | `Request body is too large, the limit is 10 KB` | Body bigger than 10 KB |
+| 415 | `This URL is not a web page (<content type>). Only HTML pages can be scanned.` | The URL is a PDF, an image, JSON... |
+| 422 | `This page is too large to scan (over 60,000 elements).` | Too many elements to scan in time |
+| 502 | `The site blocked our scanner (HTTP 403). Some sites don't allow automated visits.` | The site answered 403 or 429 (the real code is shown) |
+| 502 | `The page was not found (HTTP 404). Check the URL.` | 404 |
+| 502 | `The site returned an error (HTTP <code>).` | Any other 4xx or 5xx |
+| 502 | `Could not connect to the site.` | No response: connection refused, a redirect to a domain that doesn't exist, a network error |
+| 503 | `The server is busy, try again in a moment.` | 3 scans already running and no slot freed up within 10 seconds |
+| 504 | `Scan timed out after 15s` | The scan took more than 15 seconds |
+| 500 | `Internal server error` | Something else broke on the server |
 
 ### `POST /api/export/csv` and `POST /api/export/pdf`
 
@@ -562,6 +704,7 @@ Export errors:
 | --- | --- |
 | 400 | Broken JSON, or the body is not a report (missing `url`, `rules` or `summary`, or `issues` is not a list) |
 | 413 | Body over 2 MB, or more than 1000 issues |
+| 503 | PDF only: 2 PDFs already being made and no slot freed up within 10 seconds |
 | 500 | The PDF could not be created |
 
 ## 9. The six accessibility rules
@@ -697,6 +840,9 @@ This is the most complex rule. It works in four steps:
    or `rgba(...)` so the server only has to understand two formats.
    Skips: `script`, `style`, `aria-hidden`, disabled controls, invisible
    text, `font-size: 0`.
+   On a large page (over 15,000 elements) the scanner passes
+   `{ maxTextElements: 3000 }` and collecting stops after 3,000 text
+   elements. The rest of the rule works the same.
 2. **Check** (on the server, `checkCandidate`): starts with white, paints each
    background layer on top (outermost first), blends the text color (with
    opacity) over that, and calculates the ratio.
@@ -797,7 +943,13 @@ Safety and compatibility details:
 | Threat | Protection | Where |
 | --- | --- | --- |
 | **SSRF**: someone scans `http://localhost` or `http://192.168.1.1` to reach private machines through our server | Block localhost and private IP ranges, and also check what the domain resolves to with DNS | `validateUrl.js` |
-| Non-web URLs like `file:///etc/passwd` or `javascript:` | Only `http:` and `https:` allowed | `validateUrl.js` |
+| **SSRF through redirects**: a public page redirects to `127.0.0.1` or a private IP | `context.route` can't see redirects, so every browser request goes through a proxy that checks the address and blocks private ones. A main page that ends up on a private address fails with 400 | `networkGuard.js`, `browser.js`, `scanner.js` |
+| **SSRF through sub-requests**: images, scripts or `fetch()` to a private address | `context.route` aborts them (cached DNS check per host), the proxy blocks any that come through a redirect. Counted in the `blocked-requests` warning | `scanner.js`, `networkGuard.js` |
+| **DNS rebinding**: a domain resolves to a public IP for the check and a private IP for the browser | The proxy connects to the exact address it checked | `networkGuard.js` |
+| WebRTC UDP connections that skip the proxy | Chromium flag `disable_non_proxied_udp` | `browser.js` |
+| Non-web URLs like `file:///etc/passwd` or `javascript:` | Only `http:` and `https:` allowed for the scanned URL; page requests only `http`, `https`, `data`, `blob` | `validateUrl.js`, `scanner.js` |
+| Too many scans or PDFs at once using up memory | At most 3 scans and 2 PDFs at once, extras wait 10 s then get 503 | `limits.js` |
+| Very large pages using up memory and time | Images, fonts and media aren't downloaded; over 60,000 elements is refused; over 15,000 gets a lighter contrast check | `scanner.js` |
 | Other websites calling our API from a visitor's browser | CORS allows only `CLIENT_ORIGIN` | `app.js` |
 | Huge request bodies | 10 KB limit for scan, 2 MB for export, max 1000 issues | `app.js`, `validateReport.js` |
 | Pages that never finish loading | 15 s scan timeout, 5 s network-idle wait | `scanner.js` |
@@ -824,7 +976,8 @@ Safety and compatibility details:
 ```
 App
 ├── ScanForm                 the URL input and Scan button
-├── (live region)            loading text and errors
+├── (live region)            loading text, errors with a hint, and
+│   └── ScanWarnings         notes about the scan (large page, blocked requests)
 ├── ReportSummary            score, grade, counts, page info
 │   └── ExportButtons        Download PDF / Download CSV
 └── RuleList                 the list of rules
@@ -843,19 +996,39 @@ State it keeps:
 | --- | --- |
 | `report` | The report from the server, or `null` |
 | `loading` | `true` while a scan runs |
-| `error` | Error text to show, or `''` |
+| `error` | `null`, or `{ message, hint }` to show |
 
 `scanPage(url)`:
 
 1. Sets loading, clears old error and report.
 2. `fetch('/api/scan', { method: 'POST', body: JSON.stringify({ url }) })`.
-3. If `response.ok`: save the report. Otherwise show `data.error`.
+3. If `response.ok`: save the report. Otherwise show `data.error`, plus a
+   hint picked by status code from `ERROR_HINTS`:
+
+   | Status | Hint |
+   | --- | --- |
+   | 415 | Enter the address of a normal web page, not a file such as a PDF or an image. |
+   | 502 | Open the URL in your normal browser to check that the page works. |
+   | 503 | Too many scans are running right now. Wait a few seconds and try again. |
+   | 504 | The page took too long. Try a lighter page, for example one with less content. |
+
+   Other codes show only the server's message.
 4. If `fetch` itself fails (server not running): show
    "Could not reach the server. Make sure it is running and try again."
 5. Sets loading back to false.
 
-It renders the header, the form, a live region for loading/error messages,
-and the report parts once a report exists.
+It renders the header, the form, a live region (`aria-live="polite"`) for the
+loading text, the error with its hint, and the scan warnings, and then the
+report parts once a report exists. Everything that appears after a scan is
+inside that live region, so screen readers announce it.
+
+### `ScanWarnings.jsx`
+
+Turns `report.scanWarnings` into plain sentences in a yellow box titled
+"Note about this scan:" (see [Scan warnings](#scan-warnings) for the texts).
+Numbers are formatted with commas (`3,000`), and one blocked request reads
+"1 request to a private address was blocked". Unknown warning types are
+skipped, and with no warnings nothing is shown.
 
 ### `ScanForm.jsx`
 
@@ -946,6 +1119,56 @@ An accessibility checker should be accessible too. Things done on purpose:
 | `aria-hidden` on color swatches and +/− arrows | `IssueItem`, `RuleItem` | Decoration isn't read |
 | "opens in a new tab" hidden text | `RuleItem` | No surprise new tabs |
 | `aria-disabled` instead of `disabled` on export | `ExportButtons` | Keeps keyboard focus |
+| Errors, hints and scan warnings inside the live region | `App`, `ScanWarnings` | Announced when they appear |
+| "Learn more" links at least 24px tall | `App.css` (`.help-link a`) | WCAG 2.5.8 Target Size (found by the self-audit) |
+
+### Self-audit (NFR3)
+
+The checker runs on its own UI, together with axe-core, so we don't have to
+guess.
+
+```bash
+cd server
+npm run self-audit             # uses client/dist if it is there
+npm run self-audit -- --build  # rebuilds the client first (do this after changing the client)
+```
+
+`server/comparison/self-audit.js`:
+
+1. Builds the client with `npm run build`, or uses `client/dist` if it exists.
+2. Serves `client/dist` with a tiny static server on a random local port.
+3. Opens it in Playwright and sets up four states:
+
+   | State | How |
+   | --- | --- |
+   | Empty form | Just open the page |
+   | Form with a validation error | Type `example.com`, press Scan |
+   | Finished report | `page.route` answers `/api/scan` with `client/src/tests/mockReport.js` plus two scan warnings, then every rule is expanded |
+   | Error message | `page.route` answers `/api/scan` with a 502 and an error message |
+
+4. On each state runs our six rules (`runRules` directly) and axe-core with
+   the WCAG 2.x A and AA tags (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
+   `wcag22aa`).
+5. Writes `server/comparison/results/self-audit.md`: a summary table, every
+   issue per state, what axe marks as "needs review", and the
+   **Known exceptions** list.
+6. Exits with code 1 if there is an issue that isn't a known exception.
+
+It is a local dev script: it calls the rules directly and never goes through
+the API, so `validateUrl` (which blocks `localhost`) isn't involved.
+
+**Known exceptions** live in the `KNOWN_EXCEPTIONS` list at the top of the
+script, each with a reason. There are none right now.
+
+**Results:**
+
+| Run | Our checker | axe-core |
+| --- | --- | --- |
+| First run | 0 issues in all four states | 2 × `target-size` (WCAG 2.5.8, serious) on the "Learn more" links in the report: 17px tall, needs 24px |
+| After the fix | 0 | 0 in all four states, nothing to review |
+
+Our checker found nothing because none of our six rules covers target size.
+That is exactly why the audit runs axe as well.
 
 ## 15. How Playwright is used
 
@@ -956,8 +1179,8 @@ It is not used to test the React frontend.
 
 | Where | What it does |
 | --- | --- |
-| `browser.js` | `chromium.launch()` starts headless Chromium once |
-| `scanner.js` | `browser.newContext()`, `context.newPage()`, `page.goto(url)`, `page.waitForLoadState('networkidle')`, `page.title()`, `context.close()` |
+| `browser.js` | `chromium.launch({ proxy })` starts headless Chromium once, with all traffic going through the network guard |
+| `scanner.js` | `browser.newContext()`, `context.route('**/*')` to check or skip each request, `context.newPage()`, `page.on('request' / 'response')` to follow redirects and the main response, `page.goto(url)` (its response gives the status and content type), `page.waitForLoadState('networkidle')`, `page.evaluate()` to count elements, `page.title()`, `context.close()` |
 | rules | `page.evaluate(fn)` runs a function in the page and returns the result; `page.$eval('html', fn)` runs a function on one element; `page.evaluateHandle(fn)` keeps the result inside the page (used by color-contrast) |
 | `renderPdf.js` | `newContext({ javaScriptEnabled: false })`, `page.route('**/*', r => r.abort())` blocks requests, `page.setContent(html)`, `page.pdf({ format: 'A4', ... })` |
 
@@ -999,7 +1222,7 @@ has a browser to print with.
 
 ## 16. Tests
 
-**Total: 114 tests, all passing** (103 server + 11 client).
+**Total: 141 tests, all passing** (125 server + 16 client).
 
 Run them:
 
@@ -1015,9 +1238,10 @@ The server tests need Chromium installed (`npx playwright install chromium`).
 
 | Kind | What it means | Tools | Files |
 | --- | --- | --- | --- |
-| **Unit tests** | Test one function with plain inputs, no browser | Vitest | `contrast`, `report`, `ruleEngine`, `validateUrl`, `toCsv`, `reportHtml`, `fix-suggestions` |
+| **Unit tests** | Test one function with plain inputs, no browser | Vitest (fake timers for `limits`) | `contrast`, `report`, `ruleEngine`, `validateUrl`, `toCsv`, `reportHtml`, `fix-suggestions`, `limits`, `networkGuard` |
 | **Rule tests** | Load small HTML into real Chromium and run one rule | Vitest + Playwright | `html-lang`, `image-alt`, `form-label`, `heading-structure`, `link-text`, `color-contrast` |
 | **API tests** | Send real HTTP requests to the Express app | Vitest + supertest / fetch | `app`, `export` |
+| **Scan tests** | Call `scanUrl` on pages from local test servers, through the real browser and network guard. `validateUrl` is skipped (it would block `127.0.0.1`) | Vitest + Playwright + `node:http` | `scanner` |
 | **UI tests** | Render React in a fake browser and click things like a user | Vitest + React Testing Library + jsdom | `App.test.jsx` |
 
 ### Server test files (`server/tests/`)
@@ -1034,8 +1258,11 @@ The server tests need Chromium installed (`npx playwright install chromium`).
 | `form-label.test.js` | `label[for]`, wrapping label, aria-label, aria-labelledby all pass; no label fails; placeholder flagged; missing labelledby id; hidden/submit skipped; select and textarea; option text not counted; invisible fields skipped |
 | `heading-structure.test.js` | h1-h2-h3 passes, no h1, second h1 minor, skipped level, going up allowed, empty heading serious 2.4.6, `role="heading" aria-level="1"` counts, hidden h1 ignored |
 | `link-text.test.js` | Good text passes, "Read more." flagged, case/space ignored, aria-label and aria-labelledby rescue vague text, empty icon link serious 4.1.2, image alt counts, aria-hidden skipped, `role="link"` checked, title used last |
-| `color-contrast.test.js` | Black on white passes, #999 at 16px fails, #777 at 24px passes, semi-transparent parent background blended, background image → review, hidden text skipped, disabled and transparent skipped, cap at 50 + summary issue |
+| `color-contrast.test.js` | Black on white passes, #999 at 16px fails, #777 at 24px passes, semi-transparent parent background blended, background image → review, hidden text skipped, disabled and transparent skipped, cap at 50 + summary issue, `maxTextElements` stops after that many text elements |
 | `app.test.js` | CORS allows the client origin and refuses others |
+| `networkGuard.test.js` | The proxy on its own, with the default rule: private IPs, `[::1]` and `localhost` are blocked, a public IP is allowed, and both `CONNECT` and plain http requests to `127.0.0.1` get 403 |
+| `scanner.test.js` | Two local servers, one playing a public site and one a private machine (the guard blocks its port). Normal page: no warnings. 403 and 429 → 502 "blocked our scanner", 404 → 502 "not found", 500 → 502 "returned an error". PDF and JSON → 415. Closed port, and a redirect to a `.invalid` host → 502 "Could not connect". Redirect to the private server → 400 and it gets no request. Page with an `<img>`, a `fetch()` and a redirecting `fetch()` to the private server → scans, `blocked-requests` count 3, private server gets nothing. `image-alt` still finds a missing alt with images blocked. 20,000 elements → `large-page` warning, 61,000 → 422 |
+| `limits.test.js` | With fake timers: 3 tasks run, the 4th waits; it starts when one finishes; with no free slot it gets 503 after exactly 10 s; a task that throws frees its slot |
 | `export.test.js` | CSV route: content type and filename. PDF route: returns a real PDF. Validation: 400 for non-report bodies (both routes), 413 over 1000 issues, accepts bodies over 10 KB, 413 over 2 MB |
 | `toCsv.test.js` | Quoting and `""`, line breaks to spaces, empty cells for null, `'` before `= + - @`, BOM + header + one row per issue, rule name and help URL filled in |
 | `reportHtml.test.js` | `escapeHtml` covers `& < > " '`; a `<script>` snippet appears as text; title, summary, rules in order and footer note are there |
@@ -1059,6 +1286,11 @@ no server is needed.
 | download buttons | Appear only after a scan |
 | Download CSV | Posts the report to `/api/export/csv` and saves the file |
 | export failure | Shows "Export error: ..." |
+| 415 | Shows the server's message and the "normal web page" hint |
+| 503 | Shows the server's message and the "wait a few seconds" hint |
+| live region | A 504 error and its hint are inside the `aria-live` region |
+| scan warnings | `large-page` and `blocked-requests` show as plain sentences ("3,000", "2 requests...") inside the live region |
+| no warnings | No warning box when `scanWarnings` is empty |
 
 ### How a test reads
 
@@ -1119,7 +1351,12 @@ From `git log`, oldest first:
 | `61e4e6c` Add form-label, heading-structure and color-contrast rule and contrast utilities | Three rules + `utils/contrast.js` |
 | `39145fc` / `666b4c2` Add a React client (PR #1) | The whole `client/` folder |
 | `04f46dd` Add fix suggestions and link-text rule | `fix` and `helpUrl` on every rule and issue, `link-text` rule |
-| *(not committed yet)* | PDF and CSV export: `server/src/export/`, the two export routes, `ExportButtons.jsx`, their tests |
+| `f051cf0` Add PDF and CSV report export | `server/src/export/`, the two export routes, `ExportButtons.jsx`, their tests |
+| *(not committed yet)* Round 10: reliable scanning and self-audit | Network guard proxy against SSRF through redirects and sub-requests; clear errors for 403/429/404/5xx, non-HTML responses and connection failures; `scanWarnings` (`large-page`, `blocked-requests`); element limits; images, fonts and media not downloaded; at most 3 scans / 2 PDFs at once (`limits.js`); error hints and warnings in the client; `npm run self-audit` with axe-core, which found and led to fixing a target-size issue |
+
+Round 9 (the axe-core comparison in `server/comparison/`) is not in the
+repository yet. So `npm run compare`, `results.md` and `results-baseline.md`
+don't exist, and nothing in this round is based on them.
 
 ## 19. Known limitations
 
@@ -1133,6 +1370,28 @@ From `git log`, oldest first:
 - **One page per scan.** It doesn't crawl a whole site.
 - **No login support.** Pages behind a login show the login page.
 - **15 second limit.** Very slow pages time out.
+- **Large pages are only partly checked.** Over 15,000 elements, contrast is
+  checked for the first 3,000 text elements only (the report says so). Over
+  60,000 elements the page is refused.
+- **Pages that need their images, fonts or videos to work.** These aren't
+  downloaded. The elements are still there and checked, but a page that
+  builds its content after a font or image loads can look different from
+  what a visitor sees. Text over a `background-image` is still marked
+  "Check manually".
+- **No size limit per file.** The plan was to stop any single download over
+  10 MB. That isn't possible from outside the browser for `https` without
+  decrypting the traffic, so it isn't done. Media is the usual large
+  download, and it is blocked by type. The 15 s timeout and the element
+  limit cover the rest.
+- **Blocked-request count is approximate.** It counts requests the page
+  started to a private address, and redirects to one. A request that
+  Chromium never starts (for example because an earlier one failed) isn't
+  counted.
+- **Error pages from bot protection.** Some sites answer our scanner with a
+  200 "checking your browser" page instead of a 403. That page gets scanned
+  like any other.
+- **One server only.** The scan limit counts in memory, so with two server
+  processes each allows 3 scans.
 - **No database.** Reports aren't saved; refresh the page and it's gone
   (download a PDF or CSV to keep it).
 
@@ -1145,6 +1404,11 @@ From `git log`, oldest first:
 | `EADDRINUSE: address already in use :::3001` | Something else uses port 3001 | Close it, or set `PORT=3002` in `server/.env` and `SERVER_PORT=3002` for the client |
 | "Local and private addresses are not allowed" | You scanned `localhost` or a LAN address | On purpose (security). Scan a public URL |
 | "Scan timed out after 15s" (504) | Page is very slow | Try again, or try a lighter page |
-| "Failed to load page" (502) | Site is down, blocks bots, or the domain is wrong | Check the URL in a normal browser |
+| "The site blocked our scanner" (502) | The site answers 403 or 429 to automated visits | Nothing to fix on our side; try another page of the site |
+| "Could not connect to the site." (502) | Site is down, or a redirect goes to a domain that doesn't exist | Open the URL in a normal browser |
+| "This URL is not a web page" (415) | The URL is a PDF, an image or JSON | Scan the HTML page that links to it |
+| "This page is too large to scan" (422) | Over 60,000 elements | Scan a smaller page of the site |
+| "The server is busy" (503) | 3 scans were already running for 10 seconds | Wait and try again, or raise `MAX_CONCURRENT_SCANS` |
+| `npm run self-audit` says "open issue(s)" | Our UI has an accessibility issue | Read `server/comparison/results/self-audit.md`, fix it, run again with `-- --build` |
 | CORS error in the browser console | Client runs on a different address than `CLIENT_ORIGIN` | Update `CLIENT_ORIGIN` in `server/.env` and restart the server |
 | Server won't start: `xxx.js: missing fix` | A rule file is missing a required field | Add the field named in the message |
