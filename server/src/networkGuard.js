@@ -18,7 +18,39 @@ function stripBrackets(host) {
   return host.replace(/^\[|\]$/g, '');
 }
 
-// Returns { address } to connect to, { blocked: true } for a private host,
+// How long one address may take to connect before the next one is tried.
+const CONNECT_ATTEMPT_MS = 5000;
+
+// IPv4 first. Many hosts (Render too) have no outbound IPv6, and DNS often
+// lists the IPv6 address first, so connecting only to that one fails.
+export function orderAddresses(addresses) {
+  return [...addresses].sort((a, b) => net.isIPv6(a) - net.isIPv6(b));
+}
+
+// Opens a TCP connection to the first address that answers, in order.
+// Rejects with the last error when none do.
+export async function connectToAny(addresses, port, attemptMs = CONNECT_ATTEMPT_MS) {
+  let lastError = new Error('No addresses');
+  for (const address of addresses) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const socket = net.connect(port, address);
+        socket.setTimeout(attemptMs, () => socket.destroy(new Error(`Timed out connecting to ${address}`)));
+        socket.once('error', reject);
+        socket.once('connect', () => {
+          socket.setTimeout(0);
+          socket.removeListener('error', reject);
+          resolve(socket);
+        });
+      });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+// Returns { addresses } to connect to (IPv4 first), { blocked: true } for a private host,
 // or { failed: true } when the name can't be looked up.
 // Same rule as assertPublicHost: blocked if any address is private.
 async function resolveHost(host, port, isAllowed) {
@@ -35,7 +67,7 @@ async function resolveHost(host, port, isAllowed) {
   }
   if (!addresses.length) return { failed: true };
   if (addresses.some(({ address }) => !isAllowed(address, port))) return { blocked: true };
-  return { address: addresses[0].address };
+  return { addresses: orderAddresses(addresses.map(({ address }) => address)) };
 }
 
 // Plain http: the browser sends the full URL, we forward it to the checked address.
@@ -52,20 +84,34 @@ async function handleHttp(req, res, isAllowed) {
   if (target.protocol !== 'http:') return res.writeHead(400).end();
 
   const port = Number(target.port) || 80;
-  const { address, blocked } = await resolveHost(target.hostname, port, isAllowed);
+  const { addresses, blocked } = await resolveHost(target.hostname, port, isAllowed);
   if (blocked) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
     return res.end('Blocked: local and private addresses are not allowed');
   }
   // the browser should see a connection error, not an error page from us
-  if (!address) return req.socket.destroy();
+  if (!addresses) return req.socket.destroy();
+
+  let socket;
+  try {
+    socket = await connectToAny(addresses, port);
+  } catch {
+    return req.socket.destroy();
+  }
 
   const headers = { ...req.headers };
   delete headers['proxy-connection'];
   delete headers['proxy-authorization'];
 
   const upstream = http.request(
-    { host: address, port, method: req.method, path: target.pathname + target.search, headers, setHost: false },
+    {
+      method: req.method,
+      path: target.pathname + target.search,
+      headers,
+      setHost: false,
+      // use the connection to the checked address that was just opened
+      createConnection: () => socket,
+    },
     (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode, upstreamRes.statusMessage, upstreamRes.rawHeaders);
       upstreamRes.pipe(res);
@@ -93,18 +139,25 @@ async function handleConnect(req, socket, head, isAllowed) {
   }
 
   const port = Number(target.port) || 443;
-  const { address, blocked } = await resolveHost(target.hostname, port, isAllowed);
+  const { addresses, blocked } = await resolveHost(target.hostname, port, isAllowed);
   if (blocked) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
-  if (!address) return socket.destroy();
+  if (!addresses) return socket.destroy();
 
-  const upstream = net.connect(port, address, () => {
-    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-    if (head.length) upstream.write(head);
-    upstream.pipe(socket);
-    socket.pipe(upstream);
-  });
+  let upstream;
+  try {
+    upstream = await connectToAny(addresses, port);
+  } catch {
+    return socket.destroy();
+  }
+  // the browser gave up while we were connecting
+  if (socket.destroyed) return upstream.destroy();
+
   upstream.on('error', () => socket.destroy());
   socket.on('close', () => upstream.destroy());
+  socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+  if (head.length) upstream.write(head);
+  upstream.pipe(socket);
+  socket.pipe(upstream);
 }
 
 // isAllowed(ip, port) can be swapped in tests, which have to use local servers.

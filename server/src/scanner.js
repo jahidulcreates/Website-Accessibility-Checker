@@ -65,7 +65,11 @@ async function inspectPage(context, url, rules, timeouts) {
   // goto throws for downloads (like a PDF) but the response event still fired
   response ??= network.lastMainResponse();
   if (response) checkResponse(response);
-  if (loadError) throw new HttpError(502, 'Could not connect to the site.');
+  if (loadError) {
+    // the real reason (net::ERR_..., timeout) goes to the server log
+    console.warn(`Could not load ${url}: ${loadError.message.split('\n')[0]}`);
+    throw new HttpError(502, 'Could not connect to the site.');
+  }
 
   // some pages poll forever and never go idle, so this is best effort
   await page.waitForLoadState('networkidle', { timeout: timeouts.networkIdleMs }).catch(() => {});
