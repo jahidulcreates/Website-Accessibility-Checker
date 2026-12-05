@@ -21,6 +21,16 @@ cp .env.example .env
   API from a browser (default http://localhost:5173)
 - `MAX_CONCURRENT_SCANS`: scans that may run at once (default 3)
 - `MAX_CONCURRENT_PDFS`: PDF exports that may run at once (default 2)
+- `SCAN_TIMEOUT_MS`: limit for a whole scan (default 15000). `GET /api/health`
+  reports it as `scanTimeoutMs`
+- `NAV_TIMEOUT_MS`: limit for loading the page (default 30000)
+- `NETWORK_IDLE_MS`: extra wait for the network to go quiet (default 5000)
+- `PDF_TIMEOUT_MS`: limit for each step of a PDF export (default 15000)
+- `CHROMIUM_NO_SANDBOX`: `true` starts Chromium with `--no-sandbox` (needed on
+  Render, default off)
+
+With `--production` (or `NODE_ENV=production`) the server also serves
+`client/dist`. See "Deploying to Render" in the [root README](../README.md).
 
 ## Running
 
@@ -49,7 +59,7 @@ The self-audit writes `comparison/results/self-audit.md`.
 
 ## API
 
-`GET /api/health` returns `{ "status": "ok" }`.
+`GET /api/health` returns `{ "status": "ok", "scanTimeoutMs": 15000 }`.
 
 `POST /api/scan` takes `{ "url": "https://..." }` and returns a report:
 

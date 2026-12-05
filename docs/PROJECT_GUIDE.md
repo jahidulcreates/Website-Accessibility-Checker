@@ -26,6 +26,7 @@ first time. After that, use the table of contents to jump around.
 18. [Project history](#18-project-history)
 19. [Known limitations](#19-known-limitations)
 20. [Common problems and fixes](#20-common-problems-and-fixes)
+21. [Deploying to Render](#21-deploying-to-render)
 
 ---
 
@@ -132,14 +133,14 @@ server on port 3001. That is set up in `client/vite.config.js`.
 
 ```
 Website-Accessibility-Checker/
-├── package.json            root scripts: install-all, dev, test
+├── package.json            root scripts: install-all, dev, test, build, start
 ├── README.md               short setup guide
 ├── docs/
 │   └── PROJECT_GUIDE.md    this file
 │
 ├── server/                 BACKEND
 │   ├── package.json        server dependencies and scripts
-│   ├── .env.example        copy to .env: PORT, CLIENT_ORIGIN, concurrency limits
+│   ├── .env.example        copy to .env: PORT, CLIENT_ORIGIN, limits, timeouts
 │   ├── README.md           API reference
 │   ├── comparison/
 │   │   ├── self-audit.js   checks our own UI with our rules and axe-core
@@ -147,8 +148,9 @@ Website-Accessibility-Checker/
 │   │       └── self-audit.md   the latest self-audit report
 │   ├── src/
 │   │   ├── index.js        starts the browser and the server
-│   │   ├── app.js          Express app: middleware + all routes
-│   │   ├── browser.js      starts/stops the shared Chromium
+│   │   ├── app.js          Express app: middleware, routes, client files in production
+│   │   ├── config.js       timeouts and other settings from env variables
+│   │   ├── browser.js      starts/stops the shared Chromium, relaunches it after a crash
 │   │   ├── networkGuard.js proxy that blocks requests to private addresses
 │   │   ├── limits.js       at most N scans / PDFs at once (semaphore)
 │   │   ├── scanner.js      opens a page, checks the response, runs rules
@@ -170,7 +172,7 @@ Website-Accessibility-Checker/
 │   │       ├── toCsv.js           report -> CSV text
 │   │       ├── reportHtml.js      report -> printable HTML
 │   │       └── renderPdf.js       HTML -> PDF with Playwright
-│   └── tests/              18 test files, 125 tests
+│   └── tests/              21 test files, 144 tests
 │       └── fixtures/sampleReport.js   fake report for export tests
 │
 └── client/                 FRONTEND
@@ -179,7 +181,7 @@ Website-Accessibility-Checker/
     ├── vite.config.js      proxy /api -> server, test settings
     └── src/
         ├── main.jsx        mounts <App /> into #root
-        ├── App.jsx         main component, calls /api/scan
+        ├── App.jsx         main component, calls /api/health and /api/scan
         ├── App.css         all styles
         ├── components/
         │   ├── ScanForm.jsx
@@ -190,7 +192,7 @@ Website-Accessibility-Checker/
         │   ├── IssueItem.jsx
         │   └── ScanWarnings.jsx
         └── tests/
-            ├── App.test.jsx   16 UI tests
+            ├── App.test.jsx   18 UI tests
             ├── mockReport.js  fake report so tests don't need the server
             └── setup.js       adds extra matchers like toBeInTheDocument
 ```
@@ -232,6 +234,15 @@ This starts both programs with `concurrently`:
 | `CLIENT_ORIGIN` | `http://localhost:5173` | The only website allowed to call the API from a browser (CORS) |
 | `MAX_CONCURRENT_SCANS` | `3` | Scans that may run at the same time. Extra ones wait up to 10 s, then get 503 |
 | `MAX_CONCURRENT_PDFS` | `2` | PDF exports that may run at the same time. Same waiting rule |
+| `SCAN_TIMEOUT_MS` | `15000` | Limit for a whole scan in milliseconds. After that: 504. The app shows it as "up to N seconds" |
+| `NAV_TIMEOUT_MS` | `30000` | Limit for loading the page. Only matters when it is lower than `SCAN_TIMEOUT_MS` |
+| `NETWORK_IDLE_MS` | `5000` | Extra wait for the network to go quiet after the page loaded |
+| `PDF_TIMEOUT_MS` | `15000` | Limit for each step of a PDF export |
+| `CHROMIUM_NO_SANDBOX` | `false` | `true` starts Chromium with `--no-sandbox`. Needed on Render, leave it off on your own computer |
+| `NODE_ENV` | not set | `production` makes the server serve `client/dist` too. Root `npm start` does this for you |
+
+All of these are read in `src/config.js` (timeouts, sandbox) and
+`src/limits.js` (concurrency). An empty, zero or broken value uses the default.
 
 If you change `PORT`, start the client with `SERVER_PORT` set to the same
 number so the Vite proxy points to it.
@@ -243,6 +254,8 @@ number so the Vite proxy points to it.
 | root | `npm run install-all` | `npm install` in server and client |
 | root | `npm run dev` | Starts server and client together |
 | root | `npm test` | Runs server tests, then client tests |
+| root | `npm run build` | Production build: `npm ci` in server and client (dev dependencies too), builds the client, downloads the Chromium headless shell. Used by Render |
+| root | `npm start` | Starts the server in production mode (`--production`): API and client on one port |
 | server | `npm run dev` | `node --watch src/index.js`, restarts on file change |
 | server | `npm start` | Starts the server once |
 | server | `npm test` | `vitest run` |
@@ -261,7 +274,9 @@ Follow one scan from start to end. File names are in brackets.
    stops. Nothing is sent.
 2. **The client sends a request** (`App.jsx`):
    `POST /api/scan` with body `{ "url": "https://example.com" }`.
-   The screen shows "Scanning page, this can take up to 15 seconds...".
+   The screen shows "Scanning page, this can take up to 15 seconds...". The
+   number comes from `GET /api/health`, which the client calls once when the
+   page loads, so a server with `SCAN_TIMEOUT_MS=30000` makes it say 30.
 3. **Vite forwards it** to `http://localhost:3001/api/scan`
    (`vite.config.js`).
 4. **Express receives it** (`app.js`). The JSON body is parsed. Bodies over
@@ -284,7 +299,7 @@ Follow one scan from start to end. File names are in brackets.
    - The elements are counted. Very large pages are refused (422), large
      ones get a lighter contrast check and a warning.
    - The page title is read.
-   - The whole scan has a 15 second limit. After that: error 504.
+   - The whole scan has a 15 second limit (`SCAN_TIMEOUT_MS`). After that: error 504.
 8. **The rules run** (`ruleEngine.js`). Each of the 6 rules looks at the page
    and returns a list of issues. If one rule crashes, the others still run
    and the crash is recorded in `ruleErrors`.
@@ -312,11 +327,14 @@ All server code uses **ES modules** (`import` / `export`), turned on by
 Runs when you type `npm start`.
 
 1. Loads `.env` (`import 'dotenv/config'`).
-2. Starts the shared Chromium browser (`launchBrowser()`).
-3. Loads all rules once (`getRules()`), so a broken rule file stops the server
+2. If started with `--production` (root `npm start` does this), sets
+   `NODE_ENV=production`. Done in code because `NODE_ENV=production npm start`
+   doesn't work on Windows.
+3. Starts the shared Chromium browser (`launchBrowser()`).
+4. Loads all rules once (`getRules()`), so a broken rule file stops the server
    at startup instead of during a scan.
-4. Starts listening on `PORT`.
-5. On Ctrl+C (`SIGINT`) or `SIGTERM`, closes the server and the browser
+5. Starts listening on `PORT` (Render sets it, locally 3001).
+6. On Ctrl+C (`SIGINT`) or `SIGTERM`, closes the server and the browser
    cleanly.
 
 ### `src/app.js`: the Express app
@@ -326,17 +344,25 @@ tests can create the app without starting a real server.
 
 What it sets up, in order:
 
-1. **CORS**: only `CLIENT_ORIGIN` may call the API from a browser. The
-   `Content-Disposition` header is exposed so the frontend can read the
-   download file name.
+1. **CORS**: only `CLIENT_ORIGIN` may call the API from a browser on another
+   address. The `Content-Disposition` header is exposed so the frontend can
+   read the download file name. In production the client comes from the
+   same address as the API, and browsers don't apply CORS to same-origin
+   requests, so no other origin is allowed unless `CLIENT_ORIGIN` is set.
 2. **JSON body parsers**:
    - `/api/export/*` accepts up to **2 MB** (a full report is big).
    - everything else accepts up to **10 KB** (a scan only sends a URL).
 3. **The routes** (see [section 8](#8-api-routes)). The scan route checks the
    URL, then runs `scanUrl` inside the scan limiter. The PDF route runs
    `renderPdf` inside the PDF limiter (see `limits.js` below).
-4. **A 404 handler** for unknown URLs: `{ "error": "Not found" }`.
-5. **The error handler** (`errorHandler`), which turns any thrown error into
+4. **Client files, production only** (`serveClient`). `client/dist` is
+   served as static files. Any other `GET` that doesn't start with `/api`
+   gets `client/dist/index.html`, so `/some/page` still opens the app. If
+   `client/dist` doesn't exist, the server logs a warning and only the API
+   works. `createApp({ clientDist })` lets the tests use a fake build.
+5. **A 404 handler** for unknown URLs: `{ "error": "Not found" }`. Unknown
+   `/api` routes always get this JSON, also in production.
+6. **The error handler** (`errorHandler`), which turns any thrown error into
    a JSON response:
    - broken JSON → 400 `Invalid JSON body`
    - body too big → 413 with the limit
@@ -363,7 +389,14 @@ reuses it for every scan and every PDF.
 
 - `launchBrowser()` starts the network guard (below), then Chromium with the
   guard as its proxy
-- `getBrowser()` returns it (throws if it was never started)
+- `getBrowser()` returns it (throws if it was never started). It is `async`:
+  if Chromium crashed or was killed (for example out of memory on a small
+  server), it starts a new one first, so only the scan that was running
+  fails, not every scan until a restart. Parallel scans share one relaunch
+- Chromium gets low-memory flags: `--disable-dev-shm-usage`, `--disable-gpu`,
+  and `--no-sandbox --no-zygote` when `CHROMIUM_NO_SANDBOX=true`. The last two
+  always go together, because Chromium won't start with `--no-zygote` while
+  the sandbox is on
 - `getNetworkGuard()` returns the guard, the scanner uses it to explain
   blocked redirects
 - `closeBrowser()` closes both
@@ -407,7 +440,7 @@ with no cookies or history from other scans.
 
 1. Records the start time.
 2. Opens a new context.
-3. Runs `inspectPage` inside a **15 second timeout** (`withTimeout` uses
+3. Runs `inspectPage` inside a **15 second timeout** (`SCAN_TIMEOUT_MS`, `withTimeout` uses
    `Promise.race` between the real work and a timer).
 4. Returns `url`, `scannedAt`, `durationMs` plus the report.
 5. Always closes the context in `finally`, even after an error or timeout.
@@ -547,7 +580,7 @@ at `http://localhost:5173`).
 
 | Method | Route | Body | Returns | Used by |
 | --- | --- | --- | --- | --- |
-| `GET` | `/api/health` | none | `{ "status": "ok" }` | Checking the server is alive |
+| `GET` | `/api/health` | none | `{ "status": "ok", "scanTimeoutMs": 15000 }` | `App.jsx` on page load, Render's health check |
 | `POST` | `/api/scan` | `{ "url": "https://..." }` (max 10 KB) | The full report as JSON | `App.jsx` |
 | `POST` | `/api/export/csv` | The report object (max 2 MB, max 1000 issues) | A `.csv` file | `ExportButtons.jsx` |
 | `POST` | `/api/export/pdf` | The report object (max 2 MB, max 1000 issues) | A `.pdf` file | `ExportButtons.jsx` |
@@ -557,7 +590,7 @@ at `http://localhost:5173`).
 
 ```bash
 curl http://localhost:3001/api/health
-# {"status":"ok"}
+# {"status":"ok","scanTimeoutMs":15000}
 ```
 
 ### `POST /api/scan`
@@ -679,7 +712,7 @@ All errors look like `{ "error": "message" }`.
 | 502 | `The site returned an error (HTTP <code>).` | Any other 4xx or 5xx |
 | 502 | `Could not connect to the site.` | No response: connection refused, a redirect to a domain that doesn't exist, a network error |
 | 503 | `The server is busy, try again in a moment.` | 3 scans already running and no slot freed up within 10 seconds |
-| 504 | `Scan timed out after 15s` | The scan took more than 15 seconds |
+| 504 | `Scan timed out after 15s` | The scan took longer than `SCAN_TIMEOUT_MS` (15 s by default) |
 | 500 | `Internal server error` | Something else broke on the server |
 
 ### `POST /api/export/csv` and `POST /api/export/pdf`
@@ -997,6 +1030,7 @@ State it keeps:
 | `report` | The report from the server, or `null` |
 | `loading` | `true` while a scan runs |
 | `error` | `null`, or `{ message, hint }` to show |
+| `scanSeconds` | Shown in "this can take up to N seconds". 15 until `GET /api/health` answers with `scanTimeoutMs`, then that value in seconds. If health fails it stays 15 |
 
 `scanPage(url)`:
 
@@ -1222,7 +1256,7 @@ has a browser to print with.
 
 ## 16. Tests
 
-**Total: 141 tests, all passing** (125 server + 16 client).
+**Total: 162 tests, all passing** (144 server + 18 client).
 
 Run them:
 
@@ -1259,7 +1293,10 @@ The server tests need Chromium installed (`npx playwright install chromium`).
 | `heading-structure.test.js` | h1-h2-h3 passes, no h1, second h1 minor, skipped level, going up allowed, empty heading serious 2.4.6, `role="heading" aria-level="1"` counts, hidden h1 ignored |
 | `link-text.test.js` | Good text passes, "Read more." flagged, case/space ignored, aria-label and aria-labelledby rescue vague text, empty icon link serious 4.1.2, image alt counts, aria-hidden skipped, `role="link"` checked, title used last |
 | `color-contrast.test.js` | Black on white passes, #999 at 16px fails, #777 at 24px passes, semi-transparent parent background blended, background image → review, hidden text skipped, disabled and transparent skipped, cap at 50 + summary issue, `maxTextElements` stops after that many text elements |
-| `app.test.js` | CORS allows the client origin and refuses others |
+| `app.test.js` | `GET /api/health` reports `scanTimeoutMs` (15000 by default, `SCAN_TIMEOUT_MS` when set); CORS allows the client origin and refuses others |
+| `production.test.js` | With `NODE_ENV=production` and a fake `client/dist`: `/` and `/some/page` return `index.html`, built files are served, `/api/unknown` and `/api` return JSON 404, a POST to a page isn't answered with `index.html`, the API still works, a same-origin POST gets through, other origins aren't allowed, and a missing build still leaves the API working |
+| `config.test.js` | Timeouts default to 15000 / 30000 / 5000 / 15000, are read from their env variables, and broken values fall back; Chromium flags with and without the sandbox |
+| `browser.test.js` | After Chromium is closed from outside (like a crash), the next `getBrowser()` starts a new one that works; parallel calls share it |
 | `networkGuard.test.js` | The proxy on its own, with the default rule: private IPs, `[::1]` and `localhost` are blocked, a public IP is allowed, and both `CONNECT` and plain http requests to `127.0.0.1` get 403 |
 | `scanner.test.js` | Two local servers, one playing a public site and one a private machine (the guard blocks its port). Normal page: no warnings. 403 and 429 → 502 "blocked our scanner", 404 → 502 "not found", 500 → 502 "returned an error". PDF and JSON → 415. Closed port, and a redirect to a `.invalid` host → 502 "Could not connect". Redirect to the private server → 400 and it gets no request. Page with an `<img>`, a `fetch()` and a redirecting `fetch()` to the private server → scans, `blocked-requests` count 3, private server gets nothing. `image-alt` still finds a missing alt with images blocked. 20,000 elements → `large-page` warning, 61,000 → 422 |
 | `limits.test.js` | With fake timers: 3 tasks run, the 4th waits; it starts when one finishes; with no free slot it gets 503 after exactly 10 s; a task that throws frees its slot |
@@ -1275,7 +1312,9 @@ no server is needed.
 
 | Test | Checks |
 | --- | --- |
-| invalid URL | Shows the validation message and doesn't call `fetch` |
+| invalid URL | Shows the validation message and doesn't call `/api/scan` |
+| health timeout | `scanTimeoutMs: 30000` from `/api/health` makes the loading text say "up to 30 seconds" |
+| health default | No `scanTimeoutMs` keeps "up to 15 seconds" |
 | successful scan | Shows score 72, "Grade: C", totals and rule names |
 | expand/collapse | Failed rules start open, passed rules start closed |
 | needs review | "Check manually" tag appears |
@@ -1352,7 +1391,8 @@ From `git log`, oldest first:
 | `39145fc` / `666b4c2` Add a React client (PR #1) | The whole `client/` folder |
 | `04f46dd` Add fix suggestions and link-text rule | `fix` and `helpUrl` on every rule and issue, `link-text` rule |
 | `f051cf0` Add PDF and CSV report export | `server/src/export/`, the two export routes, `ExportButtons.jsx`, their tests |
-| *(not committed yet)* Round 10: reliable scanning and self-audit | Network guard proxy against SSRF through redirects and sub-requests; clear errors for 403/429/404/5xx, non-HTML responses and connection failures; `scanWarnings` (`large-page`, `blocked-requests`); element limits; images, fonts and media not downloaded; at most 3 scans / 2 PDFs at once (`limits.js`); error hints and warnings in the client; `npm run self-audit` with axe-core, which found and led to fixing a target-size issue |
+| `4e08c08` Round 10: reliable scanning and self-audit | Network guard proxy against SSRF through redirects and sub-requests; clear errors for 403/429/404/5xx, non-HTML responses and connection failures; `scanWarnings` (`large-page`, `blocked-requests`); element limits; images, fonts and media not downloaded; at most 3 scans / 2 PDFs at once (`limits.js`); error hints and warnings in the client; `npm run self-audit` with axe-core, which found and led to fixing a target-size issue |
+| *(not committed yet)* Round 11: Render deployment | Server serves `client/dist` in production with an `index.html` fallback; `PORT` from Render; timeouts from env variables (`config.js`); `scanTimeoutMs` in `/api/health` and in the loading text; low-memory Chromium flags and relaunch after a crash; root `build` and `start` scripts; [section 21](#21-deploying-to-render) |
 
 Round 9 (the axe-core comparison in `server/comparison/`) is not in the
 repository yet. So `npm run compare`, `results.md` and `results-baseline.md`
@@ -1369,7 +1409,7 @@ don't exist, and nothing in this round is based on them.
 - **Background images** can't be measured, so those become "Check manually".
 - **One page per scan.** It doesn't crawl a whole site.
 - **No login support.** Pages behind a login show the login page.
-- **15 second limit.** Very slow pages time out.
+- **15 second limit.** Very slow pages time out. Raise `SCAN_TIMEOUT_MS` if needed.
 - **Large pages are only partly checked.** Over 15,000 elements, contrast is
   checked for the first 3,000 text elements only (the report says so). Over
   60,000 elements the page is refused.
@@ -1403,7 +1443,7 @@ don't exist, and nothing in this round is based on them.
 | "Could not reach the server" in the app | Server not running, or on another port | Run `npm run dev` from the root; if you changed `PORT`, set `SERVER_PORT` too |
 | `EADDRINUSE: address already in use :::3001` | Something else uses port 3001 | Close it, or set `PORT=3002` in `server/.env` and `SERVER_PORT=3002` for the client |
 | "Local and private addresses are not allowed" | You scanned `localhost` or a LAN address | On purpose (security). Scan a public URL |
-| "Scan timed out after 15s" (504) | Page is very slow | Try again, or try a lighter page |
+| "Scan timed out after 15s" (504) | Page or server is very slow | Try again, try a lighter page, or raise `SCAN_TIMEOUT_MS` |
 | "The site blocked our scanner" (502) | The site answers 403 or 429 to automated visits | Nothing to fix on our side; try another page of the site |
 | "Could not connect to the site." (502) | Site is down, or a redirect goes to a domain that doesn't exist | Open the URL in a normal browser |
 | "This URL is not a web page" (415) | The URL is a PDF, an image or JSON | Scan the HTML page that links to it |
@@ -1412,3 +1452,81 @@ don't exist, and nothing in this round is based on them.
 | `npm run self-audit` says "open issue(s)" | Our UI has an accessibility issue | Read `server/comparison/results/self-audit.md`, fix it, run again with `-- --build` |
 | CORS error in the browser console | Client runs on a different address than `CLIENT_ORIGIN` | Update `CLIENT_ORIGIN` in `server/.env` and restart the server |
 | Server won't start: `xxx.js: missing fix` | A rule file is missing a required field | Add the field named in the message |
+| Render: `Executable doesn't exist at /opt/render/.cache/ms-playwright/...` | Chromium was downloaded outside the project during the build, and that folder is gone when the server starts | Set `PLAYWRIGHT_BROWSERS_PATH=0` and deploy again ("Clear build cache & deploy") |
+| Render: `No usable sandbox!` or Chromium exits at startup | The Chromium sandbox can't run on Render | Set `CHROMIUM_NO_SANDBOX=true` |
+| Render: `error while loading shared libraries: lib...so` | The native runtime is missing a system library Chromium needs. Render doesn't allow installing them without Docker | Deploy with a Docker image based on `mcr.microsoft.com/playwright` instead |
+| Render: page shows `{"error":"Not found"}` | The client wasn't built, or the server didn't start with `--production` | Build command must be `npm run build` and start command `npm start`. The log says `(production)` on startup |
+| Render: many 504s | The instance is slow | Raise `SCAN_TIMEOUT_MS` (for example `30000`) and keep `MAX_CONCURRENT_SCANS=1` |
+
+## 21. Deploying to Render
+
+The app runs as **one Render Web Service** on the native Node runtime, no
+Docker. In production the Express server serves the built client too, so the
+page and the API are on the same address and no CORS setup is needed.
+
+### Service settings
+
+| Setting | Value |
+| --- | --- |
+| Runtime | Node |
+| Build Command | `npm run build` |
+| Start Command | `npm start` |
+| Health Check Path | `/api/health` |
+
+Render picks the Node version from `"engines": { "node": ">=20" }` in
+`package.json`.
+
+### What the two commands do
+
+`npm run build` (root `package.json`):
+
+1. `npm ci --prefix server --include=dev` and the same for `client`: installs
+   exactly what the lock files say. `--include=dev` is needed because Vite
+   (a dev dependency) builds the client, and npm skips dev dependencies when
+   `NODE_ENV=production`.
+2. `npm run build --prefix client`: builds the React app into `client/dist`.
+3. `cd server && npx playwright install --only-shell chromium`: downloads
+   only the Chromium headless shell (smaller than full Chromium, and the
+   only part a headless scan uses).
+
+`npm start` runs `npm start --prefix server -- --production`, so the server
+starts as `node src/index.js --production` and serves `client/dist`.
+
+### Environment variables
+
+Set them in the Render dashboard under Environment. They apply to both the
+build and the running server.
+
+| Name | Value | Why |
+| --- | --- | --- |
+| `PLAYWRIGHT_BROWSERS_PATH` | `0` | **Required.** Playwright then keeps Chromium inside `server/node_modules`. Without it, Chromium goes to a cache folder that isn't kept between the build and the running server |
+| `CHROMIUM_NO_SANDBOX` | `true` | **Required.** Chromium's sandbox can't start on Render |
+| `SCAN_TIMEOUT_MS` | `30000` | Small instances are slow. The app then says "up to 30 seconds" |
+| `NAV_TIMEOUT_MS` | `25000` | Page load limit, keep it below `SCAN_TIMEOUT_MS` so a page that never loads gets a 502 ("Could not connect") instead of a 504 |
+| `NETWORK_IDLE_MS` | `5000` | Extra wait for the network to go quiet |
+| `PDF_TIMEOUT_MS` | `30000` | PDF export limit |
+| `MAX_CONCURRENT_SCANS` | `1` | One Chromium page at a time fits in 512 MB |
+| `MAX_CONCURRENT_PDFS` | `1` | Same |
+
+Don't set:
+
+- `PORT`: Render sets it, and the server listens on it
+- `CLIENT_ORIGIN`: only needed when the client runs on another address
+- `NODE_ENV`: `npm start` already turns on production mode
+
+### Check it worked
+
+1. The deploy log ends with `Listening on port 10000 (production), 6 rule(s) loaded`
+   (the port number is Render's).
+2. `https://<your-service>.onrender.com/api/health` returns
+   `{"status":"ok","scanTimeoutMs":30000}`.
+3. The main page opens, and the loading text says "up to 30 seconds".
+
+### Try it locally
+
+```bash
+npm run build   # reinstalls node_modules with npm ci, takes a few minutes
+npm start       # open http://localhost:3001
+```
+
+`npm run dev` still works the same as before for development.

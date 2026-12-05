@@ -26,7 +26,38 @@ test('invalid URL shows a validation message and does not call fetch', () => {
   scan('example.com');
 
   expect(screen.getByText('Please enter a URL that starts with http:// or https://')).toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
+  // the only call is the health check on page load
+  expect(fetch).not.toHaveBeenCalledWith('/api/scan', expect.anything());
+});
+
+// health answers with the given body, the scan never finishes
+function mockHealthThenPendingScan(healthBody) {
+  globalThis.fetch = vi.fn((url) => {
+    if (url === '/api/health') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(healthBody) });
+    }
+    return new Promise(() => {});
+  });
+}
+
+test('the loading message uses the scan timeout from /api/health', async () => {
+  mockHealthThenPendingScan({ status: 'ok', scanTimeoutMs: 30000 });
+  render(<App />);
+
+  scan('https://example.com');
+
+  expect(await screen.findByText('Scanning page, this can take up to 30 seconds...')).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith('/api/health');
+});
+
+test('the loading message says 15 seconds when health has no timeout', async () => {
+  mockHealthThenPendingScan({ status: 'ok' });
+  render(<App />);
+
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/health'));
+  scan('https://example.com');
+
+  expect(await screen.findByText('Scanning page, this can take up to 15 seconds...')).toBeInTheDocument();
 });
 
 test('successful scan shows the score, grade and rule names', async () => {

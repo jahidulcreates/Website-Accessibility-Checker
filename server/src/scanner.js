@@ -1,10 +1,8 @@
 import { getBrowser, getNetworkGuard } from './browser.js';
+import { getTimeouts } from './config.js';
 import { HttpError } from './errors.js';
 import { buildReport } from './report.js';
 import { getRules, runRules } from './ruleEngine.js';
-
-const SCAN_TIMEOUT = 15000;
-const IDLE_TIMEOUT = 5000;
 
 // heavy pages: over LARGE_PAGE we still scan but check less contrast,
 // over MAX_PAGE we refuse
@@ -21,10 +19,12 @@ const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 export async function scanUrl(url) {
   const start = Date.now();
   const rules = await getRules();
-  const context = await getBrowser().newContext();
+  const timeouts = getTimeouts();
+  const browser = await getBrowser();
+  const context = await browser.newContext();
 
   try {
-    const result = await withTimeout(inspectPage(context, url, rules), SCAN_TIMEOUT);
+    const result = await withTimeout(inspectPage(context, url, rules, timeouts), timeouts.scanMs);
     return {
       url,
       scannedAt: new Date(start).toISOString(),
@@ -45,14 +45,14 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function inspectPage(context, url, rules) {
+async function inspectPage(context, url, rules, timeouts) {
   const page = await context.newPage();
   const network = await guardRequests(context, page);
 
   let response = null;
   let loadError = null;
   try {
-    response = await page.goto(url, { waitUntil: 'load' });
+    response = await page.goto(url, { waitUntil: 'load', timeout: timeouts.navMs });
   } catch (err) {
     loadError = err;
   }
@@ -68,7 +68,7 @@ async function inspectPage(context, url, rules) {
   if (loadError) throw new HttpError(502, 'Could not connect to the site.');
 
   // some pages poll forever and never go idle, so this is best effort
-  await page.waitForLoadState('networkidle', { timeout: IDLE_TIMEOUT }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: timeouts.networkIdleMs }).catch(() => {});
 
   const scanWarnings = [];
   const ruleOptions = {};

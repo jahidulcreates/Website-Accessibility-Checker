@@ -16,6 +16,25 @@ afterAll(() => {
   server.close();
 });
 
+describe('GET /api/health', () => {
+  it('reports the scan timeout, 15 s by default', async () => {
+    delete process.env.SCAN_TIMEOUT_MS;
+    const response = await fetch(baseUrl + '/api/health');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: 'ok', scanTimeoutMs: 15000 });
+  });
+
+  it('reports SCAN_TIMEOUT_MS when it is set', async () => {
+    process.env.SCAN_TIMEOUT_MS = '30000';
+    try {
+      const response = await fetch(baseUrl + '/api/health');
+      expect(await response.json()).toEqual({ status: 'ok', scanTimeoutMs: 30000 });
+    } finally {
+      delete process.env.SCAN_TIMEOUT_MS;
+    }
+  });
+});
+
 describe('CORS', () => {
   it('allows the client origin', async () => {
     const response = await fetch(baseUrl + '/api/health', {

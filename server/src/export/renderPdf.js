@@ -1,6 +1,5 @@
 import { getBrowser } from '../browser.js';
-
-const PDF_TIMEOUT = 15000;
+import { getTimeouts } from '../config.js';
 
 const FOOTER = `
 <div style="width: 100%; font-size: 9px; font-family: Arial, sans-serif; text-align: center; color: #333;">
@@ -11,11 +10,12 @@ const FOOTER = `
 // The HTML contains snippets from other sites, so scripts are off and
 // every network request from the page is blocked.
 export async function renderPdf(html) {
-  const context = await getBrowser().newContext({ javaScriptEnabled: false });
+  const browser = await getBrowser();
+  const context = await browser.newContext({ javaScriptEnabled: false });
 
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(PDF_TIMEOUT);
+    page.setDefaultTimeout(getTimeouts().pdfMs);
     await page.route('**/*', (route) => route.abort());
     await page.setContent(html, { waitUntil: 'load' });
 

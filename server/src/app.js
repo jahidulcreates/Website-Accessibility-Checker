@@ -1,5 +1,9 @@
 import cors from 'cors';
 import express from 'express';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getTimeouts, isProduction } from './config.js';
 import { HttpError } from './errors.js';
 import { renderPdf } from './export/renderPdf.js';
 import { reportHtml } from './export/reportHtml.js';
@@ -9,14 +13,22 @@ import { getPdfLimiter, getScanLimiter } from './limits.js';
 import { scanUrl } from './scanner.js';
 import { assertPublicHost, validateUrl } from './validateUrl.js';
 
-export function createApp() {
-  const app = express();
+// the built React app (npm run build in client/)
+const DEFAULT_CLIENT_DIST = fileURLToPath(new URL('../../client/dist', import.meta.url));
 
-  // only the frontend is allowed to call the API from a browser.
+// Options are only for tests: clientDist replaces the client/dist folder.
+export function createApp({ clientDist = DEFAULT_CLIENT_DIST } = {}) {
+  const app = express();
+  const production = isProduction();
+
+  // Only the frontend may call the API from another origin.
   // Content-Disposition is exposed so the browser can read the download filename.
+  // In production the client is served by this app (same origin), and the
+  // browser doesn't apply CORS to same-origin requests, so no other origin is
+  // allowed unless CLIENT_ORIGIN is set.
   app.use(
     cors({
-      origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+      origin: process.env.CLIENT_ORIGIN || (production ? false : 'http://localhost:5173'),
       exposedHeaders: ['Content-Disposition'],
     }),
   );
@@ -27,7 +39,8 @@ export function createApp() {
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok' });
+    // the client reads scanTimeoutMs to tell the user how long a scan can take
+    res.json({ status: 'ok', scanTimeoutMs: getTimeouts().scanMs });
   });
 
   app.post('/api/scan', async (req, res) => {
@@ -56,12 +69,36 @@ export function createApp() {
     res.send(pdf);
   });
 
+  if (production) serveClient(app, clientDist);
+
   app.use((req, res) => {
     res.status(404).json({ error: 'Not found' });
   });
 
   app.use(errorHandler);
   return app;
+}
+
+function isApiPath(urlPath) {
+  return urlPath === '/api' || urlPath.startsWith('/api/');
+}
+
+// Serves the built client. Any other GET that isn't an API route gets
+// index.html, so reloading the page on any path still opens the app.
+function serveClient(app, clientDist) {
+  const indexHtml = path.join(clientDist, 'index.html');
+  if (!existsSync(indexHtml)) {
+    console.warn(`No client build at ${clientDist}, run "npm run build" in the project root`);
+    return;
+  }
+
+  const files = express.static(clientDist, { index: false });
+  app.use((req, res, next) => (isApiPath(req.path) ? next() : files(req, res, next)));
+
+  app.use((req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || isApiPath(req.path)) return next();
+    res.sendFile(indexHtml);
+  });
 }
 
 function errorHandler(err, req, res, _next) {
