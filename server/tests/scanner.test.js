@@ -53,6 +53,8 @@ beforeAll(async () => {
     '/missing-alt': () => [200, 'text/html', page('<img src="/photo.png">')],
     '/large': () => [200, 'text/html', page('<div></div>'.repeat(20000))],
     '/huge': () => [200, 'text/html', page('<div></div>'.repeat(61000))],
+    // like a shop page with a tracking script that takes forever
+    '/slow-script': () => [200, 'text/html', page('<p>Hello</p><script async src="/never.js"></script>')],
   };
 
   site = await startServer((req, res) => {
@@ -65,6 +67,8 @@ beforeAll(async () => {
       res.writeHead(302, { Location: 'http://no-such-host.invalid/' });
       return res.end();
     }
+    // never answers, so the page's load event never fires
+    if (req.url === '/never.js') return;
     if (req.url === '/hop') {
       res.writeHead(302, { Location: secretUrl + '/from-redirect' });
       return res.end();
@@ -85,11 +89,30 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeBrowser();
+  site?.closeAllConnections();
   site?.close();
   secret?.close();
 });
 
 const scan = (path) => scanUrl(baseUrl(site) + path);
+
+describe('slow pages', () => {
+  it('scans a page whose load event never fires, after a capped wait', async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, { SCAN_TIMEOUT_MS: '15000', LOAD_WAIT_MS: '1000', NETWORK_IDLE_MS: '500' });
+    try {
+      const report = await scan('/slow-script');
+      expect(report.pageTitle).toBe('Test page');
+      // the 1 s load wait and 0.5 s idle wait, not the 15 s scan timeout
+      expect(report.durationMs).toBeLessThan(8000);
+    } finally {
+      for (const name of ['SCAN_TIMEOUT_MS', 'LOAD_WAIT_MS', 'NETWORK_IDLE_MS']) {
+        if (saved[name] === undefined) delete process.env[name];
+        else process.env[name] = saved[name];
+      }
+    }
+  }, 30000);
+});
 
 describe('page loading errors', () => {
   it('scans a normal page and has no warnings', async () => {

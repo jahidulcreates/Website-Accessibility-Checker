@@ -12,10 +12,13 @@ export function getTimeouts() {
   return {
     // the whole scan, after this the client gets a 504
     scanMs: readPositiveInt('SCAN_TIMEOUT_MS', 15000),
-    // loading the page (page.goto), 30 s is Playwright's own default.
+    // loading the page's HTML (page.goto), 30 s is Playwright's own default.
     // The scan timeout still applies, so this only matters when it is lower.
     navMs: readPositiveInt('NAV_TIMEOUT_MS', 30000),
-    // extra wait for the network to go quiet after the page loaded
+    // after the HTML is ready, how long to wait for the page's 'load' event
+    // (all scripts, styles and frames). The scan goes on without it after this.
+    loadWaitMs: readPositiveInt('LOAD_WAIT_MS', 10000),
+    // extra wait for the network to go quiet after that
     networkIdleMs: readPositiveInt('NETWORK_IDLE_MS', 5000),
     // each step of rendering a PDF export
     pdfMs: readPositiveInt('PDF_TIMEOUT_MS', 15000),

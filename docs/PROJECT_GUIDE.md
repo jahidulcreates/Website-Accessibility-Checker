@@ -236,7 +236,8 @@ This starts both programs with `concurrently`:
 | `MAX_CONCURRENT_PDFS` | `2` | PDF exports that may run at the same time. Same waiting rule |
 | `SCAN_TIMEOUT_MS` | `15000` | Limit for a whole scan in milliseconds. After that: 504. The app shows it as "up to N seconds" |
 | `NAV_TIMEOUT_MS` | `30000` | Limit for loading the page. Only matters when it is lower than `SCAN_TIMEOUT_MS` |
-| `NETWORK_IDLE_MS` | `5000` | Extra wait for the network to go quiet after the page loaded |
+| `LOAD_WAIT_MS` | `10000` | After the HTML is ready, how long to wait for the page's `load` event (all scripts, styles, frames). The scan goes on without it after this |
+| `NETWORK_IDLE_MS` | `5000` | Extra wait for the network to go quiet after that |
 | `PDF_TIMEOUT_MS` | `15000` | Limit for each step of a PDF export |
 | `CHROMIUM_NO_SANDBOX` | `false` | `true` starts Chromium with `--no-sandbox`. Needed on Render, leave it off on your own computer |
 | `NODE_ENV` | not set | `production` makes the server serve `client/dist` too. Root `npm start` does this for you |
@@ -291,7 +292,10 @@ Follow one scan from start to end. File names are in brackets.
    - A fresh, clean browser context is opened in the shared Chromium. Every
      request goes through the network guard, and images, fonts and media
      aren't downloaded.
-   - The page is loaded and we wait for the `load` event.
+   - The page is loaded until its HTML is ready (`domcontentloaded`), then
+     we wait up to 10 more seconds for the `load` event (`LOAD_WAIT_MS`).
+     Waiting for `load` alone took over 30 s on shops full of tracking
+     scripts, so the scan no longer depends on it.
    - If the site answered with an error (403, 404, 500...), sent something
      that isn't HTML (a PDF, an image), or redirected to a private address,
      the scan stops with a clear error.
@@ -1504,6 +1508,7 @@ build and the running server.
 | `CHROMIUM_NO_SANDBOX` | `true` | **Required.** Chromium's sandbox can't start on Render |
 | `SCAN_TIMEOUT_MS` | `30000` | Small instances are slow. The app then says "up to 30 seconds" |
 | `NAV_TIMEOUT_MS` | `25000` | Page load limit, keep it below `SCAN_TIMEOUT_MS` so a page that never loads gets a 502 ("Could not connect") instead of a 504 |
+| `LOAD_WAIT_MS` | `10000` | Cap on waiting for the page's scripts after the HTML is ready |
 | `NETWORK_IDLE_MS` | `5000` | Extra wait for the network to go quiet |
 | `PDF_TIMEOUT_MS` | `30000` | PDF export limit |
 | `MAX_CONCURRENT_SCANS` | `1` | One Chromium page at a time fits in 512 MB |

@@ -24,6 +24,8 @@ cp .env.example .env
 - `SCAN_TIMEOUT_MS`: limit for a whole scan (default 15000). `GET /api/health`
   reports it as `scanTimeoutMs`
 - `NAV_TIMEOUT_MS`: limit for loading the page (default 30000)
+- `LOAD_WAIT_MS`: after the HTML is ready, cap on waiting for the page's
+  scripts to finish (default 10000)
 - `NETWORK_IDLE_MS`: extra wait for the network to go quiet (default 5000)
 - `PDF_TIMEOUT_MS`: limit for each step of a PDF export (default 15000)
 - `CHROMIUM_NO_SANDBOX`: `true` starts Chromium with `--no-sandbox` (needed on

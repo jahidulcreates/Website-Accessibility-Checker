@@ -52,7 +52,9 @@ async function inspectPage(context, url, rules, timeouts) {
   let response = null;
   let loadError = null;
   try {
-    response = await page.goto(url, { waitUntil: 'load', timeout: timeouts.navMs });
+    // only until the HTML is parsed: waiting for 'load' means waiting for every
+    // third-party script (analytics, chat, reviews), which can take over 30 s
+    response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeouts.navMs });
   } catch (err) {
     loadError = err;
   }
@@ -72,7 +74,9 @@ async function inspectPage(context, url, rules, timeouts) {
     throw new HttpError(502, reason ? `Could not connect to the site (${reason}).` : 'Could not connect to the site.');
   }
 
-  // some pages poll forever and never go idle, so this is best effort
+  // Best effort, both capped: give scripts that build the page time to run,
+  // then a moment for the network to go quiet. Some pages never finish either.
+  await page.waitForLoadState('load', { timeout: timeouts.loadWaitMs }).catch(() => {});
   await page.waitForLoadState('networkidle', { timeout: timeouts.networkIdleMs }).catch(() => {});
 
   const scanWarnings = [];

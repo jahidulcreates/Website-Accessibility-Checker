@@ -63,6 +63,7 @@ Environment variables (Render dashboard → Environment):
 | `CHROMIUM_NO_SANDBOX` | `true` | **Required.** Chromium's sandbox can't start on Render |
 | `SCAN_TIMEOUT_MS` | `30000` | Small instances are slow, give scans 30 s. The app then says "up to 30 seconds" |
 | `NAV_TIMEOUT_MS` | `25000` | Page load limit, keep it below `SCAN_TIMEOUT_MS` |
+| `LOAD_WAIT_MS` | `10000` | After the HTML is ready, how long to wait for the page's scripts. Shops with many tracking scripts never finish quickly, so the scan goes on after this |
 | `NETWORK_IDLE_MS` | `5000` | Extra wait for the network to go quiet |
 | `PDF_TIMEOUT_MS` | `30000` | PDF export limit |
 | `MAX_CONCURRENT_SCANS` | `1` | One Chromium page at a time fits in 512 MB |
