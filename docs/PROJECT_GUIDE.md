@@ -394,9 +394,10 @@ reuses it for every scan and every PDF.
   server), it starts a new one first, so only the scan that was running
   fails, not every scan until a restart. Parallel scans share one relaunch
 - Chromium gets low-memory flags: `--disable-dev-shm-usage`, `--disable-gpu`,
-  and `--no-sandbox --no-zygote` when `CHROMIUM_NO_SANDBOX=true`. The last two
-  always go together, because Chromium won't start with `--no-zygote` while
-  the sandbox is on
+  and `--no-sandbox` when `CHROMIUM_NO_SANDBOX=true`. `--no-zygote` was tried
+  and removed: without the zygote every page process starts from scratch,
+  which costs extra CPU, and on Render's free plan (0.1 CPU) even example.com
+  timed out with it
 - `getNetworkGuard()` returns the guard, the scanner uses it to explain
   blocked redirects
 - `closeBrowser()` closes both

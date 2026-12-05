@@ -41,8 +41,9 @@ describe('chromiumArgs', () => {
     expect(args).not.toContain('--no-sandbox');
   });
 
-  it('adds --no-sandbox and --no-zygote only when the sandbox is off', () => {
-    expect(chromiumArgs(true)).toEqual(expect.arrayContaining(['--no-sandbox', '--no-zygote']));
+  it('adds --no-sandbox only when the sandbox is off, and never --no-zygote', () => {
+    expect(chromiumArgs(true)).toContain('--no-sandbox');
+    expect(chromiumArgs(true)).not.toContain('--no-zygote');
     expect(chromiumArgs(false)).not.toContain('--no-zygote');
   });
 });

@@ -16,9 +16,9 @@ export function chromiumArgs(noSandbox = chromiumNoSandbox()) {
     '--disable-dev-shm-usage',
     '--disable-gpu',
   ];
-  // Chromium refuses to start with --no-zygote while the sandbox is on,
-  // so the two are added together
-  if (noSandbox) args.push('--no-sandbox', '--no-zygote');
+  // No --no-zygote: without the zygote every page process starts from
+  // scratch, which costs extra CPU. With it, scans timed out on Render's free plan.
+  if (noSandbox) args.push('--no-sandbox');
   return args;
 }
 
